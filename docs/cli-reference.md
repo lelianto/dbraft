@@ -23,6 +23,7 @@ Run `dbraft --help` for the available commands or `dbraft --version` to identify
 | `dbraft restore-archive -manifest FILE -identity FILE -output FILE` | Recovers the logical dump to a new local file |
 | `dbraft restore-archive -id ID -identity FILE -output FILE` | Fetches and authenticates the manifest from `DBRAFT_REMOTE` and recovers the dump to a new local file |
 | `dbraft restore (-id ID \| -manifest FILE) -identity FILE -target-db NAME [-timeout DURATION]` | Restores an encrypted PostgreSQL backup directly into an existing empty database |
+| `dbraft integrity-scan [-limit N] [-timeout DURATION]` | Verifies every stored archive and signed manifest in `DBRAFT_REMOTE`, reporting missing, tampered, orphaned, or unexpected objects without modifying them |
 | `dbraft migrate -target-db NAME -mask-policy FILE [-checkpoint-dir DIR] [-resume] [-timeout DURATION]` | Migrates PostgreSQL with masking, pre-commit reconciliation, and optional resume. See [PostgreSQL migration](postgresql-migration.md) |
 | `dbraft migrate-route -target-db NAME -mask-policy FILE -checkpoint-dir DIR` | Initializes a private libpq service file pointing at the source |
 | `dbraft migrate-cutover -target-db NAME -mask-policy FILE -checkpoint-dir DIR -confirm-quiesced` | Switches the service file to the reconciled PostgreSQL target |

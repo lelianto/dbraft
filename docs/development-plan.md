@@ -1,6 +1,6 @@
 # Rencana pengembangan DBRaft 2027
 
-Dokumen ini menetapkan arah pengembangan DBRaft dari v0.3.0 menuju v1.0. Fokusnya tiga hal: memperluas dukungan database dan storage, menguji setiap provider dengan layanan nyata, dan membuka jalur deployment di AWS. Prinsip proyek tetap: self-hosted, tanpa dependensi Go pihak ketiga, fail closed, tidak menimpa backup, dan tidak pernah mengunggah ekspor tanpa enkripsi.
+Dokumen ini menetapkan arah pengembangan DBRaft dari v0.3.0 menuju v1.0. Checklist gate rilis dan penilaian level kesiapan dipelihara di [release gate](release-gate.md). Fokusnya tiga hal: memperluas dukungan database dan storage, menguji setiap provider dengan layanan nyata, dan membuka jalur deployment di AWS. Prinsip proyek tetap: self-hosted, tanpa dependensi Go pihak ketiga, fail closed, tidak menimpa backup, dan tidak pernah mengunggah ekspor tanpa enkripsi.
 
 ## 1. Kondisi saat ini
 

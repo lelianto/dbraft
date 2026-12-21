@@ -136,6 +136,7 @@ b, strong { font-weight: 600; }
 .health-summary { display: grid; gap: 16px; padding: 18px 21px; }
 .health-summary-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .health-summary-title { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-width: 0; }
+.health-summary-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .health-badge, .health-pill {
   display: inline-flex;
   align-items: center;

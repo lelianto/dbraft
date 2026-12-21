@@ -11,6 +11,8 @@ Set `?database=<id>` on every database-scoped request. A single configured datab
 | `GET /api/manage?view=alerts` | List up to 50 recent failures and stalled executions for the selected worker |
 | `GET /api/manage?view=storage` | Read the configured remote account's live quota |
 | `GET /api/manage?view=policy` | Read the policy, defaulting to 30 days and two verified copies |
+| `GET /api/manage?view=integrity` | Read the last persisted destination integrity scan summary for the selected connection |
+| `POST /api/manage` with `{"action":"integrity-scan","limit":1000}` | Run a full destination integrity scan (1–20000 backup IDs) and return the report |
 | `GET/POST /api/connections` | List managed connections or test, create, duplicate, or rotate a connection |
 | `GET/POST /api/connections/storage?database=<id>` | List configured remotes, generate an age identity, or save a storage destination |
 | `POST /api/connections/google?database=<id>` | Start Google Drive OAuth for a managed connection |

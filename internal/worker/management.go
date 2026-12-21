@@ -59,7 +59,50 @@ func (w *Worker) Management(token string, catalog Catalog) http.Handler {
 		case r.Method == "GET" && r.URL.Path == "/manage/alerts":
 			var records []Record
 			records, err = w.records(ctx)
-			data = map[string]any{"items": backupAlerts(records, time.Now())}
+			if err == nil {
+				items := backupAlerts(records, time.Now())
+				if report, reportErr := w.LastIntegrityReport(); reportErr == nil && report != nil {
+					items = mergeAlerts(items, integrityAlerts(report))
+				}
+				data = map[string]any{"items": items}
+			}
+		case r.Method == "GET" && r.URL.Path == "/manage/integrity":
+			var report *remote.ScanReport
+			report, err = w.LastIntegrityReport()
+			if err == nil {
+				data = map[string]any{"available": report != nil, "report": report}
+			}
+		case r.Method == "POST" && r.URL.Path == "/manage/integrity/scan":
+			limit := remote.DefaultScanLimit
+			if raw := query.Get("limit"); raw != "" {
+				var parsed int
+				parsed, err = strconv.Atoi(raw)
+				if err != nil || parsed < 1 || parsed > remote.MaxScanLimit {
+					managementJSON(rw, http.StatusBadRequest, map[string]string{"error": "Invalid scan limit"})
+					return
+				}
+				limit = parsed
+			}
+			select {
+			case expensive <- struct{}{}:
+				defer func() { <-expensive }()
+			default:
+				managementJSON(rw, http.StatusServiceUnavailable, map[string]string{"error": "Verification already running"})
+				return
+			}
+			scanCtx, stop := context.WithTimeout(r.Context(), 30*time.Minute)
+			defer stop()
+			var report remote.ScanReport
+			report, err = w.RunIntegrityScan(scanCtx, catalog, limit)
+			if errors.Is(err, ErrWorkerBusy) {
+				managementJSON(rw, http.StatusConflict, map[string]string{"error": "Backup is running"})
+				return
+			}
+			if err != nil {
+				managementJSON(rw, http.StatusServiceUnavailable, map[string]string{"error": "Integrity scan unavailable"})
+				return
+			}
+			data = report
 		case r.Method == "GET" && r.URL.Path == "/manage/backup-freshness":
 			w.serveBackupFreshness(ctx, rw, query.Get("maxAgeSeconds"))
 			return
@@ -294,6 +337,29 @@ func backupAlerts(records []Record, now time.Time) []backupAlert {
 			items = append(items, backupAlert{record.ID, "stalled", record.Started})
 		}
 	}
+	slices.SortFunc(items, func(a, b backupAlert) int {
+		if order := b.Since.Compare(a.Since); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	return items[:min(len(items), 50)]
+}
+
+func integrityAlerts(report *remote.ScanReport) []backupAlert {
+	items := make([]backupAlert, 0, len(report.Issues))
+	for _, issue := range report.Issues {
+		id := issue.BackupID
+		if id == "" {
+			id = issue.Object
+		}
+		items = append(items, backupAlert{ID: id, Kind: "integrity-" + issue.Kind, Since: report.ScannedAt})
+	}
+	return items
+}
+
+func mergeAlerts(primary, secondary []backupAlert) []backupAlert {
+	items := append(append([]backupAlert{}, primary...), secondary...)
 	slices.SortFunc(items, func(a, b backupAlert) int {
 		if order := b.Since.Compare(a.Since); order != 0 {
 			return order
