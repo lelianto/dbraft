@@ -64,6 +64,14 @@ test("authenticated management API scopes policies, histories, recovery and sche
         }
         case "/manage/alerts":
           return send(res, 200, {items: db === "alpha" ? [{id: "alpha-failure", kind: "failed"}] : []});
+        case "/manage/integrity":
+          return send(res, 200, db === "alpha"
+            ? {available: true, report: {scannedAt: "2026-01-01T00:00:00Z", scanned: 1, healthy: [], issues: [{backupId: "alpha", kind: "checksum-mismatch"}]}}
+            : {available: false, report: null});
+        case "/manage/integrity/scan":
+          assert.equal(req.method, "POST");
+          assert.equal(searchParams.get("limit"), "100");
+          return send(res, 200, {scannedAt: "2026-01-01T00:00:00Z", scanned: 1, healthy: ["alpha"], issues: []});
         case "/manage/storage":
           return send(res, 200, db === "alpha"
             ? {destination: "fixture-drive:backups/alpha", backend: "drive", backupBytes: 42_000_000, total: 100e9, used: 10e9, free: 90e9}
@@ -350,6 +358,18 @@ if (process.env.PGDATABASE !== 'restore_target' || process.env.PGSSLMODE !== 've
     [{id: "alpha-failure", kind: "failed"}]);
   assert.deepEqual((await expect("/api/manage?view=alerts&database=beta", 200)).items, []);
   assert.equal((await call("/api/manage?view=alerts&database=alpha", undefined, {noAuth: true})).status, 401);
+
+  const integrityAlpha = await expect("/api/manage?view=integrity&database=alpha", 200);
+  assert.equal(integrityAlpha.available, true);
+  assert.equal(integrityAlpha.report.issues[0].kind, "checksum-mismatch");
+  assert.equal((await expect("/api/manage?view=integrity&database=beta", 200)).available, false);
+  assert.equal((await call("/api/manage?view=integrity&database=alpha", undefined, {noAuth: true})).status, 401);
+  const integrityURL = "/api/manage?database=alpha";
+  await expect(integrityURL, 403, {action: "integrity-scan", limit: 100}, {origin: "https://foreign.invalid"});
+  await expect(integrityURL, 400, {action: "integrity-scan", limit: 0});
+  const scan = await expect(integrityURL, 200, {action: "integrity-scan", limit: 100});
+  assert.deepEqual(scan.healthy, ["alpha"]);
+  assert.deepEqual(scan.issues, []);
 
   const alpha = "/api/manage?database=alpha";
   const policy = {action: "retention-policy", days: 90, minKeep: 3};

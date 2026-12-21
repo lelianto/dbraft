@@ -20,7 +20,10 @@ type History = {
   pageSize: number;
   pageCount: number;
 };
-type BackupAlert = {id: string; kind: "failed" | "stalled"; since: string};
+type BackupAlert = {id: string; kind: string; since: string};
+type IntegrityIssue = {backupId?: string; object?: string; kind: string; detail?: string};
+type IntegrityReport = {destination?: string; scannedAt?: string; scanned?: number; healthy?: string[]; issues?: IntegrityIssue[]; truncated?: boolean};
+type IntegrityState = {available: boolean; report: IntegrityReport | null};
 type AuditItem = {id: number; timestamp: string; actor: string; action: string; resource: string; outcome?: "success" | "denied" | "error"; detail: string};
 type AuditPage = {items: AuditItem[]; total: number; page: number; pageSize: number; pageCount: number};
 type Plan = {candidates: string[]; unverified: string[]; verifiedCount: number};
@@ -90,6 +93,9 @@ export function Management({database, view, historyVersion}: {
   const [historyError, setHistoryError] = useState("");
   const [health, setHealth] = useState<HealthSummaryResponse>();
   const [healthUnavailable, setHealthUnavailable] = useState(false);
+  const [integrity, setIntegrity] = useState<IntegrityState>();
+  const [integrityBusy, setIntegrityBusy] = useState(false);
+  const [integrityError, setIntegrityError] = useState("");
   const [audit, setAudit] = useState<AuditPage>();
   const [auditPage, setAuditPage] = useState(1);
   const [auditAction, setAuditAction] = useState("");
@@ -214,6 +220,36 @@ export function Management({database, view, historyVersion}: {
     };
   }, [overview, database, historyVersion, historyRefresh]);
 
+  useEffect(() => {
+    if (!overview) return;
+    let current = true;
+    dashboardRequest<IntegrityState>(url + "&view=integrity").then(result => {
+      if (!current) return;
+      setIntegrity(result);
+      setIntegrityError("");
+    }).catch(() => {
+      if (current) setIntegrityError("Integrity scan status is unavailable.");
+    });
+    return () => {current = false;};
+  }, [overview, url, historyRefresh]);
+
+  async function runIntegrityScan() {
+    setIntegrityBusy(true);
+    setIntegrityError("");
+    try {
+      const report = await dashboardRequest<IntegrityReport>(url, {action: "integrity-scan"});
+      setIntegrity({available: true, report});
+      setHistoryRefresh(v => v + 1);
+      const issues = report.issues?.length ?? 0;
+      if (issues === 0) toast.success("Integrity scan passed");
+      else toast.error(`Integrity scan found ${issues} issue${issues === 1 ? "" : "s"}`);
+    } catch (error) {
+      setIntegrityError((error as Error).message);
+    } finally {
+      setIntegrityBusy(false);
+    }
+  }
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy("Saving policy…");
@@ -300,9 +336,14 @@ export function Management({database, view, historyVersion}: {
               </p>
             </div>
           </div>
-          <button className={secondaryButton} onClick={() => setHistoryRefresh(v => v + 1)}>
-            <RefreshCw size={15} aria-hidden="true"/>Refresh health
-          </button>
+          <div className="health-summary-actions">
+            <button className={secondaryButton} disabled={integrityBusy} onClick={runIntegrityScan}>
+              <ShieldCheck size={15} aria-hidden="true"/>{integrityBusy ? "Scanning…" : "Run integrity scan"}
+            </button>
+            <button className={secondaryButton} onClick={() => setHistoryRefresh(v => v + 1)}>
+              <RefreshCw size={15} aria-hidden="true"/>Refresh health
+            </button>
+          </div>
         </div>
         {activeHealth && <>
           <dl className="health-checks">
@@ -333,6 +374,15 @@ export function Management({database, view, historyVersion}: {
               <a className="health-remediation-link" href={reason.remediationHref}>{reason.remediationLabel}</a>
             </li>)}
           </ul>}
+          {integrity?.available && integrity.report && <div className="metric-detail" aria-live="polite">
+            Integrity scan: {integrity.report.healthy?.length ?? 0} verified, {integrity.report.issues?.length ?? 0} issue{integrity.report.issues?.length === 1 ? "" : "s"} · {timestamp(integrity.report.scannedAt ?? "")}
+          </div>}
+          {integrity?.report?.issues && integrity.report.issues.length > 0 && <ul className="health-reasons" aria-label="Integrity scan findings">
+            {integrity.report.issues.slice(0, 10).map((issue, index) => <li key={`${issue.backupId ?? issue.object ?? "issue"}-${issue.kind}-${index}`} data-severity="failed">
+              <span>{issue.backupId ?? issue.object ?? "object"}: {issue.kind}{issue.detail ? ` — ${issue.detail}` : ""}</span>
+            </li>)}
+          </ul>}
+          {integrityError && <p className="metric-detail" role="alert">{integrityError}</p>}
         </>}
         {health && health.connections.length > 1 && <div className="health-fleet" aria-label="Workspace connection health">
           <span className="metric-detail">Workspace connections:</span>

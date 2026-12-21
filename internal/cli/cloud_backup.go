@@ -35,6 +35,7 @@ Usage: dbraft <command> [flags]
   recovery-kit      Build a downloadable offline disaster recovery kit ZIP
   restore-archive   Recover a local database dump from an encrypted backup
   restore           Restore an encrypted PostgreSQL backup into an empty database
+  integrity-scan    Verify every stored backup archive and signed manifest
   migrate           Migrate PostgreSQL with masking and pre-commit reconciliation
   migrate-route     Initialize the migration service file on the source
   migrate-cutover   Switch the migration service file to the reconciled target

@@ -19,6 +19,19 @@ Set one of these variables on the worker and run `dbraft serve` with the usual d
 
 The built-in scheduler uses the worker's encrypted backup pipeline and shares its single execution slot with manual and SendMQ backups. It skips slots that pass while a backup is running or the worker is offline. IDs such as `sched-20261216T020000Z` identify slots in UTC and are reserved for the scheduler. The worker persists the reservation and upload boundary, reconciles interrupted executions on restart, and exposes the resulting backup IDs through the history and recovery endpoints. Use `dbraft restore -id ID` to recover a scheduled PostgreSQL backup.
 
+## Integrity scans
+
+Run `dbraft integrity-scan [-limit N]` to walk `DBRAFT_REMOTE` and verify every `.age` archive against its signed `.age.json` manifest. The scan reports healthy backup IDs plus issues for missing archives, missing manifests, invalid manifests, signature failures, checksum mismatches, unreadable objects, and unexpected objects. It never deletes or modifies remote data. `-limit` bounds the number of backup IDs processed (default 1000, maximum 20000); the report marks `truncated: true` when the destination has more entries. The command prints the JSON report and exits non-zero when any issue is found.
+
+The worker exposes the same scan through the management API and can run it on a schedule independently from backups:
+
+- `GET /manage/integrity` returns `{"available": bool, "report": ...}` for the last persisted summary.
+- `POST /manage/integrity/scan?limit=N` runs a scan and persists the result.
+- `DBRAFT_INTEGRITY_SCAN_CRON`, `DBRAFT_INTEGRITY_SCAN_INTERVAL`, and `DBRAFT_INTEGRITY_SCAN_TIMEZONE` configure the schedule using the same rules as `DBRAFT_SCHEDULE_*`. Scheduled scans require `DBRAFT_MANAGEMENT_TOKEN`.
+- `DBRAFT_INTEGRITY_SCAN_LIMIT` sets the scheduled scan limit (1–20000).
+
+Scans share the worker execution slot with backups and retention deletion, so a scan is skipped or returns `409` while a backup is running. Integrity issues appear in `GET /manage/alerts` as `integrity-*` alerts with the affected backup ID.
+
 ## Monitoring
 
 Run the freshness probe from independent monitoring on the private network. Send `GET /manage/backup-freshness?maxAgeSeconds=93600` with the management bearer token. The example gives a daily backup two hours of slack. Choose the age limit from the backup interval and the agreed RPO. A `200` reports `fresh` with the last successful built-in or SendMQ execution ID and its start and finish timestamps. A `503` reports `missing` or `stale`, or a management error. Alert on non-`200` responses and connection failures. The probe uses the worker execution history, so SendMQ trials count toward freshness. Use SendMQ run history for per-schedule delivery monitoring and run periodic restores to confirm recovery.

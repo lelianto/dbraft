@@ -1,6 +1,6 @@
 # Roadmap
 
-See the [development plan](development-plan.md) for the phased direction, provider test matrix, and AWS path.
+See the [development plan](development-plan.md) for the phased direction, provider test matrix, and AWS path, and the [release gate](release-gate.md) for readiness levels and the v1.0 checklist.
 
 ## Available
 

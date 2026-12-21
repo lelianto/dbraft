@@ -73,6 +73,12 @@ async function getWorkspace(req: NextRequest) {
     if (view === "health") {
       return json(await workspaceHealthSummary(query.get("database"), req.signal));
     }
+    if (view === "integrity") {
+      const db = databaseFor(query.get("database"));
+      const response = await workerManagement(db, "integrity");
+      if (!response.ok) throw Error("Integrity status unavailable");
+      return json(await response.json());
+    }
     const db = databaseFor(query.get("database"));
     switch (view) {
       case "history": {
@@ -133,6 +139,22 @@ async function postWorkspace(req: NextRequest) {
       const response = await workerManagement(db, `retention/delete?days=${days}&minKeep=${minKeep}`, "POST", {ids: body.ids, confirm: body.confirm});
       const result = await response.json();
       if (response.ok) recordAudit("retention.delete", db.id, `count=${body.ids.length}`);
+      return json(result, response.status);
+    }
+    if (body.action === "integrity-scan") {
+      const limit = body.limit === undefined ? 1000 : body.limit;
+      if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > 20000) {
+        throw new RequestError(400, "Scan limit must be an integer between 1 and 20000.");
+      }
+      const response = await workerManagement(db, `integrity/scan?limit=${limit}`, "POST");
+      const result = await response.json();
+      if (response.ok) {
+        const issues = Array.isArray(result.issues) ? result.issues.length : 0;
+        const healthy = Array.isArray(result.healthy) ? result.healthy.length : 0;
+        recordAudit("integrity.scan", db.id, `verified=${healthy} issues=${issues}`, issues === 0 ? "success" : "error");
+      } else {
+        recordAudit("integrity.scan", db.id, "scan unavailable", "error");
+      }
       return json(result, response.status);
     }
     throw new RequestError(400, "Unknown action");

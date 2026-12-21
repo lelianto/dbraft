@@ -183,6 +183,7 @@ export function evaluateConnectionHealth(input: EvaluationInput): ConnectionHeal
     openAlerts = alertList.length;
     const failedAlerts = alertList.filter(item => item.kind === "failed").length;
     const stalledAlerts = alertList.filter(item => item.kind === "stalled").length;
+    const integrityAlerts = alertList.filter(item => item.kind.startsWith("integrity")).length;
 
     if (failedAlerts > 0) {
       reasons.push({
@@ -200,6 +201,15 @@ export function evaluateConnectionHealth(input: EvaluationInput): ConnectionHeal
         message: `${stalledAlerts} stalled backup execution${stalledAlerts === 1 ? "" : "s"} detected.`,
         remediationLabel: "Inspect activity",
         remediationHref: "#overview",
+      });
+    }
+    if (integrityAlerts > 0) {
+      reasons.push({
+        code: "alerts-integrity",
+        severity: "failed",
+        message: `${integrityAlerts} storage integrity issue${integrityAlerts === 1 ? "" : "s"} detected.`,
+        remediationLabel: "Review recovery",
+        remediationHref: "#recovery",
       });
     }
 

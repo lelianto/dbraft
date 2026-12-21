@@ -22,6 +22,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -87,6 +88,9 @@ func run() error {
 	}
 	if mode == "restore" {
 		return runRestore(os.Args[2:])
+	}
+	if mode == "integrity-scan" {
+		return runIntegrityScan(os.Args[2:])
 	}
 	if mode == "migrate" {
 		return runMigrate(os.Args[2:])
@@ -269,6 +273,21 @@ func serve() error {
 	}
 	defer lock.Close()
 	catalog := remote.Catalog{Destination: config.Env("REMOTE")}
+	scanSchedule, err := scheduler.Parse(config.Env("INTEGRITY_SCAN_CRON"), config.Env("INTEGRITY_SCAN_INTERVAL"), config.Env("INTEGRITY_SCAN_TIMEZONE"))
+	if err != nil {
+		return fmt.Errorf("integrity scan schedule: %w", err)
+	}
+	scanLimit := remote.DefaultScanLimit
+	if raw := config.Env("INTEGRITY_SCAN_LIMIT"); raw != "" {
+		parsed, convErr := strconv.Atoi(raw)
+		if convErr != nil || parsed < 1 || parsed > remote.MaxScanLimit {
+			return fmt.Errorf("DBRAFT_INTEGRITY_SCAN_LIMIT must be between 1 and %d", remote.MaxScanLimit)
+		}
+		scanLimit = parsed
+	}
+	if scanSchedule != nil && config.Env("MANAGEMENT_TOKEN") == "" {
+		return errors.New("scheduled integrity scans require DBRAFT_MANAGEMENT_TOKEN")
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	w, err := worker.NewWithContext(ctx, config.Env("WORKER_TOKEN"), stateDir, func(ctx context.Context, id string, beforeUpload func() error) error {
@@ -328,9 +347,25 @@ func serve() error {
 			schedule.Run(ctx, w.RunScheduled)
 		}
 	}()
+	scanDone := make(chan struct{})
+	go func() {
+		defer close(scanDone)
+		if scanSchedule == nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-done:
+			scanSchedule.Run(ctx, func(at time.Time) {
+				w.RunScheduledIntegrityScan(at, catalog, scanLimit)
+			})
+		}
+	}()
 	defer func() {
 		stop()
 		<-scheduledDone
+		<-scanDone
 		<-done
 		w.Wait()
 	}()

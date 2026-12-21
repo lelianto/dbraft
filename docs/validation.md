@@ -1,6 +1,6 @@
 # Bukti validasi DBRaft
 
-Dokumen ini menyimpan bukti uji live per provider. Rilis tidak diterbitkan jika provider berstatus **Wajib rilis** di [rencana pengembangan](development-plan.md) belum punya bukti terbaru. Cara menjalankan uji ada di [uji live provider](live-testing.md).
+Dokumen ini menyimpan bukti uji live per provider. Rilis tidak diterbitkan jika provider berstatus **Wajib rilis** di [rencana pengembangan](development-plan.md) belum punya bukti terbaru. Cara menjalankan uji ada di [uji live provider](live-testing.md). Status kesiapan per area dan checklist gate v1.0 ada di [release gate](release-gate.md).
 
 ## Uji live otomatis
 
@@ -48,6 +48,14 @@ Data sintetis pada akun dan resource sekali pakai yang seluruhnya dibersihkan se
 | 2026-12-17 | Produksi `dbraft.com` + Neon | Migrasi PostgreSQL bermasking (`strictPII: true`, masking kolom `email`) + siklus rute libpq `initialize` -> `cutover` -> `rollback` | Lulus (`reconciled: true`); kueri SQL pada target memastikan data utuh dan email termasking deterministik (`@masked.invalid`) tanpa kebocoran nilai asal | Service file terisolasi di direktori workspace akun terkait |
 | 2026-12-17 | Produksi `dbraft.com` (audit isolasi lintas akun dua arah saat worker & jadwal aktif) | Akses lintas akun Akun 2 -> Akun 1 (11 endpoint termasuk cross-target restore & workflow) dan Akun 1 -> Akun 2 (13 endpoint termasuk cross-target restore) | Lulus; seluruh endpoint lintas akun mengembalikan `404` dan nol kebocoran di daftar koneksi, history, workflow, maupun recovery | Integrasi single-host (Google Drive OAuth, SendMQ, External Alerts) sengaja dinonaktifkan pada mode Google Workspaces |
 | 2026-12-17 | Live Neon PostgreSQL 17 & Supabase PostgreSQL 17 (Session pooler port 5432) | Backup selektif, restore ke database kosong, penolakan target berisi, checkpoint resume, migrasi bermasking, serta cutover & rollback libpq | Lulus pada Neon dan Supabase | Detail lengkap di [validation-plan-1-2.md](validation-plan-1-2.md) |
+
+## Uji integritas storage lokal
+
+| Tanggal | Skenario | Hasil | Perintah |
+| --- | --- | --- | --- |
+| 2026-12-21 | Scan penuh destination dengan objek sehat, ciphertext dimodifikasi, manifest hilang, arsip hilang, signature manifest salah, manifest rusak, dan objek tak dikenal; batas `-limit`; pembatalan context; destination bersih | Lulus: setiap masalah dilaporkan dengan kind dan backup ID yang tepat; objek sehat terverifikasi; scan bersih `OK`; tidak ada objek diubah | `go test ./internal/remote -run TestScanReportsIntegrityIssues -count=1` |
+| 2026-12-21 | Endpoint worker `GET/POST /manage/integrity*`, persistensi lintas restart, alert `integrity-*`, validasi limit, dan penolakan saat worker sibuk | Lulus | `go test ./internal/worker -run TestIntegrityScanEndpointAndPersistence -count=1` |
+| 2026-12-21 | API dashboard `view=integrity` dan `action=integrity-scan` termasuk auth, origin, dan validasi limit | Lulus | `node --test web/tests/management.test.mjs` |
 
 ## Belum teruji
 
