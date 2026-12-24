@@ -6,6 +6,7 @@ import {join} from "node:path";
 import {promisify} from "node:util";
 import {dbraftEnv} from "./env";
 import type {ConnectionSettings} from "./managed-connections";
+import {mysqlClientArgs} from "./mysql-client";
 import {RequestError} from "./request-error";
 import {googleWorkspaces} from "./workspace-context";
 import {workspacePostgresAddress} from "./workspace-network";
@@ -27,6 +28,10 @@ export async function connectionEnv(connection: ConnectionSettings, dir: string,
   if (connection.provider === "sqlite") {
     if (googleWorkspaces()) throw new RequestError(400, "SQLite host files are unavailable in personal Google workspaces.");
     return {...env, DBRAFT_SQLITE_PATH: decodeURIComponent(url.pathname)};
+  }
+  if (googleWorkspaces() && (connection.provider === "mysql" || connection.provider === "mariadb")) {
+    // Also covers connections saved before this restriction, including scheduled workers.
+    throw new RequestError(400, "MySQL and MariaDB are unavailable in personal Google workspaces.");
   }
   const caFile = join(dir, "db-ca.pem");
   if (googleWorkspaces() && connection.provider === "mongo" &&
@@ -105,9 +110,8 @@ export async function testConnection(connection: ConnectionSettings, signal: Abo
       const {stdout} = await exec("sqlite3", ["-batch", "-bail", "-readonly", "-cmd", ".timeout 5000", env.DBRAFT_SQLITE_PATH!, "PRAGMA integrity_check;"], opts);
       if (stdout.trim() !== "ok") throw Error("SQLite integrity check failed");
     } else if (connection.provider === "mysql" || connection.provider === "mariadb") {
-      await runMysqlClient(connection.provider, [
-        `--defaults-file=${env.DBRAFT_MYSQL_CONFIG!}`, "--batch", "--skip-column-names", "--execute=SELECT 1", env.DBRAFT_MYSQL_DATABASE!,
-      ], opts);
+      await runMysqlClient(connection.provider, mysqlClientArgs(env.DBRAFT_MYSQL_CONFIG!,
+        "--batch", "--skip-column-names", "--execute=SELECT 1", env.DBRAFT_MYSQL_DATABASE!), opts);
     } else if (connection.provider === "mongo") {
       const script = join(dir, "ping.js");
       const {uri} = JSON.parse(await readFile(join(dir, "mongo.yml"), "utf8"));

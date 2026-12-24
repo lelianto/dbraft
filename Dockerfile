@@ -22,6 +22,8 @@ ENV NEXT_TELEMETRY_DISABLED=1
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY web/ ./
+# The public changelog page is rendered from ../CHANGELOG.md at build time.
+COPY CHANGELOG.md /CHANGELOG.md
 RUN npm run build && npm prune --omit=dev --no-audit --no-fund
 
 FROM node:24-bookworm-slim AS runtime

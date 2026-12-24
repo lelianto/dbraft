@@ -51,8 +51,10 @@ umask 077
 restore_dir="$(mktemp -d)"
 ./dbraft restore-archive -id 'REPLACE_WITH_BACKUP_ID' \
   -identity /secure/identity.txt -output "$restore_dir/recovered.sql"
-mysql --defaults-file=/secure/mysql-target.cnf --database=app_restore < "$restore_dir/recovered.sql"
+mysql --defaults-file=/secure/mysql-target.cnf --local-infile=0 --binary-mode --database=app_restore < "$restore_dir/recovered.sql"
 ```
+
+A dump is SQL supplied by the source server. `--local-infile=0` stops it from reading files on the restore host, and `--binary-mode` disables client commands such as `\!`. Keep both options, especially when the source server may be compromised. The dashboard restore always sets them.
 
 The dump keeps the original `DEFINER` on views, triggers, routines, and events. Restore with the same account or grant the target account the privileges needed to set definers. Check tables, views, triggers, routines, events, and representative application queries after restore.
 

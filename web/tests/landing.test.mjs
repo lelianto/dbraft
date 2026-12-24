@@ -39,7 +39,9 @@ test("public landing leaves the dashboard and connection data protected", {timeo
   assert.match(html, /github\.com\/lelianto\/dbraft/);
   assert.match(html, /Sign in with Google/);
   assert.doesNotMatch(html, /Configure a worker schedule/);
-  assert.equal((await fetch(origin + "/brand/dbraft-logo-dark.svg")).status, 200);
+  for (const logo of ["/brand/dbraft-logo.svg", "/brand/dbraft-logo-dark.svg"]) {
+    assert.equal((await fetch(origin + logo)).status, 200, logo);
+  }
   const logos = [...html.matchAll(/src="(\/brand\/databases\/[^"]+)"/g)].map(match => match[1]);
   assert.equal(new Set(logos).size, 7);
   for (const logo of new Set(logos)) {
@@ -74,7 +76,7 @@ test("public landing leaves the dashboard and connection data protected", {timeo
     await page.waitForFunction(() => window.scrollY >= 400 && document.querySelector(".landing-header").dataset.scrolled === "true");
     assert.notEqual(await header.evaluate(element => getComputedStyle(element).backgroundColor), "rgba(0, 0, 0, 0)");
     assert.equal(await page.locator(".landing-header").evaluate(header => header.getBoundingClientRect().top), 0);
-    assert.equal(await page.getByRole("heading", {level: 1}).evaluate(heading => getComputedStyle(heading).fontWeight), "600");
+    assert.equal(await page.getByRole("heading", {level: 1}).evaluate(heading => getComputedStyle(heading).fontWeight), "500");
     const examples = [
       ["Backup", "Encrypted PostgreSQL backup"],
       ["Recovery", "Restore an encrypted backup"],
