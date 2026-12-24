@@ -61,7 +61,7 @@ export async function localExport(connection: ManagedConnection, dir: string, si
   return file;
 }
 
-async function recoverArchive(connection: ManagedConnection, dir: string, body: Record<string, unknown>, signal: AbortSignal, native = false) {
+async function archiveSelection(connection: ManagedConnection, dir: string, body: Record<string, unknown>) {
   const {identity, id, manifest} = body;
   if (typeof identity !== "string" || identity.length > 8192 || !identity.split(/\r?\n/).some(line => /^AGE-SECRET-KEY-1[A-Z0-9]{58}$/.test(line))) {
     throw new RequestError(400, "Provide the native age identity file used for this backup.");
@@ -72,11 +72,15 @@ async function recoverArchive(connection: ManagedConnection, dir: string, body: 
   const selection = typeof id === "string" ? ["-id", id] : ["-manifest", await manifestFile(dir, manifest)];
   const identityPath = join(dir, "age-identity.txt");
   await writeFile(identityPath, identity, {mode: 0o600, flag: "wx"});
+  return {args: [...selection, "-identity", identityPath], env: await backupEnv(connection, dir)};
+}
+
+async function recoverArchive(connection: ManagedConnection, dir: string, body: Record<string, unknown>, signal: AbortSignal, native = false) {
+  const {args, env} = await archiveSelection(connection, dir, body);
   const path = join(dir, "recovered" + archiveExtension(connection));
   const family = engineFamily(connection.provider);
   const format = native && (family === "mongo" || family === "postgres") ? ["-native", family] : [];
-  await runTool(dbraftBinary(), ["restore-archive", ...selection, ...format, "-identity", identityPath, "-output", path],
-    await backupEnv(connection, dir), signal, "The archive could not be verified and decrypted.");
+  await runTool(dbraftBinary(), ["restore-archive", ...args, ...format, "-output", path], env, signal, "The archive could not be verified and decrypted.");
   return path;
 }
 
@@ -193,10 +197,10 @@ export async function restoreDatabase(connection: ManagedConnection, dir: string
           "Restore destination could not be inspected.") !== "1") throw new RequestError(409, "The restore database must be empty.");
       };
       await checkEmpty();
-      const path = await recoverArchive(connection, dir, body, signal, true);
-      await checkEmpty();
-      await runTool("pg_restore", ["--no-password", "--single-transaction", "--exit-on-error", "--no-owner", "--no-privileges",
-        "--dbname", targetName, path], env, signal, "PostgreSQL restore failed and its transaction was rolled back.");
+      const {args, env: archiveEnv} = await archiveSelection(connection, dir, body);
+      // The CLI rechecks that the target is empty inside the restore transaction.
+      await runTool(dbraftBinary(), ["restore", ...args, "-target-db", targetName], {...archiveEnv, ...env}, signal,
+        "The archive could not be verified, or the PostgreSQL restore failed and its transaction was rolled back.");
     }
   } finally {
     activeRestores.delete(address);

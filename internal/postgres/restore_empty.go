@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -144,8 +145,9 @@ func (c Connection) Restore(ctx context.Context, archive io.Reader, check func(*
 	render := exec.CommandContext(processCtx, "pg_restore", "--format=custom", "--file=-",
 		"--no-owner", "--no-privileges", "--exit-on-error")
 	render.Stdin = archive
-	render.Stdout = input
-	if err := render.Run(); err != nil {
+	script := &restoreScript{out: input}
+	render.Stdout = script
+	if err := errors.Join(render.Run(), script.flush()); err != nil {
 		return restoreProcessError(ctx, "could not apply PostgreSQL archive; transaction rolled back")
 	}
 	if check != nil {
@@ -173,6 +175,61 @@ func (c Connection) Restore(ctx context.Context, archive io.Reader, check func(*
 		return restoreProcessError(ctx, "PostgreSQL restore failed or commit could not be confirmed")
 	}
 	return nil
+}
+
+const (
+	transactionTimeoutSetting = "SET transaction_timeout = 0;\n"
+	// Servers before PostgreSQL 17 have no such setting and return no rows.
+	portableTransactionTimeout = "SELECT pg_catalog.set_config(name, '0', false) FROM pg_catalog.pg_settings WHERE name = 'transaction_timeout';\n"
+)
+
+// restoreScript makes the preamble rendered by pg_restore 17 and newer valid on
+// older servers. pg_restore always sets transaction_timeout in script output,
+// which otherwise aborts the restore. It copies everything after the preamble
+// unchanged, so archived rows and function bodies are never rewritten.
+type restoreScript struct {
+	out  io.Writer
+	line []byte
+	done bool
+}
+
+func (s *restoreScript) Write(p []byte) (int, error) {
+	total := len(p)
+	for !s.done && len(p) > 0 {
+		end := bytes.IndexByte(p, '\n')
+		if end < 0 {
+			s.line = append(s.line, p...)
+			return total, nil
+		}
+		s.line = append(s.line, p[:end+1]...)
+		p = p[end+1:]
+		line := string(s.line)
+		switch {
+		case line == transactionTimeoutSetting:
+			s.line = append(s.line[:0], portableTransactionTimeout...)
+			s.done = true
+		case line != "\n" && !strings.HasPrefix(line, "--") && !strings.HasPrefix(line, "SET ") && !strings.HasPrefix(line, "\\restrict "):
+			s.done = true
+		}
+		if err := s.flush(); err != nil {
+			return 0, err
+		}
+	}
+	if len(p) > 0 {
+		if _, err := s.out.Write(p); err != nil {
+			return 0, err
+		}
+	}
+	return total, nil
+}
+
+func (s *restoreScript) flush() error {
+	if len(s.line) == 0 {
+		return nil
+	}
+	_, err := s.out.Write(s.line)
+	s.line = s.line[:0]
+	return err
 }
 
 func restoreProcessError(ctx context.Context, message string) error {

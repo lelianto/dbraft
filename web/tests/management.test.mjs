@@ -214,6 +214,12 @@ if (['postgres', 'supabase', 'mongo', 'restore-archive'].includes(args[0])) {
   process.exit(0);
 }
 if (['verify', 'check-config'].includes(args[0])) process.exit(0);
+if (args[0] === 'restore') {
+  const valid = env.PGHOST === 'restore.example.test' && env.PGDATABASE === 'restore_target' && env.PGSSLMODE === 'verify-full' &&
+    env.DBRAFT_REMOTE.startsWith('fixture-drive:') && env.DBRAFT_MANIFEST_KEY_FILE &&
+    args[args.indexOf('-target-db') + 1] === 'restore_target' && args[args.indexOf('-id') + 1] === 'managed-test';
+  process.exit(valid ? 0 : 1);
+}
 if (args[0] === 'backup') {
   if (env.DBRAFT_WORKFLOW_PROGRESS !== '1' || !env.DBRAFT_REMOTE.startsWith('fixture-drive:') ||
       env.PGDATABASE !== 'neondb' || !args.includes('public.fixture') || !args.includes('-include-dependencies')) process.exit(1);
@@ -254,10 +260,6 @@ const server = createServer((req, res) => {
 process.stdin.on('end', () => server.close());
 process.stdin.resume();
 server.listen(0, '127.0.0.1', () => console.log('127.0.0.1:' + server.address().port));
-`, {mode: 0o700});
-  await writeFile(join(fixtureBin, "pg_restore"), `#!${process.execPath}
-if (process.env.PGDATABASE !== 'restore_target' || process.env.PGSSLMODE !== 'verify-full' ||
-    !process.argv.includes('--single-transaction') || !process.argv.includes('--exit-on-error')) process.exit(1);
 `, {mode: 0o700});
   const env = {
     ...process.env, NEXT_TELEMETRY_DISABLED: "1", DBRAFT_DATABASES_FILE: registry,

@@ -29,6 +29,12 @@ type retentionCatalog interface {
 	Delete(context.Context, string) error
 }
 
+// Variables so tests can shorten them.
+var (
+	managementTimeout    = 5 * time.Minute
+	integrityScanTimeout = 30 * time.Minute
+)
+
 // Management serves private control-plane requests with an independent credential.
 func (w *Worker) Management(token string, catalog Catalog) http.Handler {
 	expensive := make(chan struct{}, 1)
@@ -41,7 +47,7 @@ func (w *Worker) Management(token string, catalog Catalog) http.Handler {
 		}
 
 		query := r.URL.Query()
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+		ctx, cancel := context.WithTimeout(r.Context(), managementTimeout)
 		defer cancel()
 		var data any
 		var err error
@@ -90,10 +96,12 @@ func (w *Worker) Management(token string, catalog Catalog) http.Handler {
 				managementJSON(rw, http.StatusServiceUnavailable, map[string]string{"error": "Verification already running"})
 				return
 			}
-			scanCtx, stop := context.WithTimeout(r.Context(), 30*time.Minute)
+			// A full scan can outlast the default management deadline.
+			var stop context.CancelFunc
+			ctx, stop = context.WithTimeout(r.Context(), integrityScanTimeout)
 			defer stop()
 			var report remote.ScanReport
-			report, err = w.RunIntegrityScan(scanCtx, catalog, limit)
+			report, err = w.RunIntegrityScan(ctx, catalog, limit)
 			if errors.Is(err, ErrWorkerBusy) {
 				managementJSON(rw, http.StatusConflict, map[string]string{"error": "Backup is running"})
 				return

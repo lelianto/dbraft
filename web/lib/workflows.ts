@@ -160,7 +160,7 @@ function backupArgs(body: Record<string, unknown>, connection: ManagedConnection
       (body.dependencies === true && !objects.length) || (engineFamily(connection.provider) !== "postgres" && mode !== "full")) {
     throw new RequestError(400, "The selected scope is unavailable for this backup mode.");
   }
-  if (source !== "mongo") args.push("-mode", String(mode));
+  if (engineFamily(connection.provider) === "postgres") args.push("-mode", String(mode));
   for (const object of objects) args.push("-" + selector, object);
   if (body.dependencies === true) args.push("-include-dependencies");
   return args;

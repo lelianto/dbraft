@@ -204,16 +204,21 @@ func normalizeKitEngine(raw string) (string, error) {
 
 func renderRecoveryKitReadme(meta recoveryKitMetadata) string {
 	var restoreStep string
+	recovered := "recovered.archive"
 	switch meta.Engine {
 	case "postgres":
-		restoreStep = "pg_restore --clean --if-exists --no-owner --no-privileges -d \"$TARGET_DATABASE_URL\" recovered.dump"
+		recovered = "recovered.dump"
+		restoreStep = "pg_restore --exit-on-error --single-transaction --no-owner --no-privileges -d \"$TARGET_DATABASE_URL\" recovered.dump"
 	case "mongo":
 		restoreStep = "mongorestore --uri=\"$TARGET_MONGO_URI\" --archive=recovered.archive --gzip"
 	case "mysql":
+		recovered = "recovered.sql"
 		restoreStep = "mysql --defaults-extra-file=target.cnf \"$TARGET_DATABASE\" < recovered.sql"
 	case "mariadb":
+		recovered = "recovered.sql"
 		restoreStep = "mariadb --defaults-extra-file=target.cnf \"$TARGET_DATABASE\" < recovered.sql"
 	case "sqlite":
+		recovered = "recovered.sqlite"
 		restoreStep = "sqlite3 recovered.sqlite 'PRAGMA integrity_check;' && cp recovered.sqlite /path/to/target.sqlite"
 	}
 
@@ -249,13 +254,13 @@ printf '%s  %s.age\n' | sha256sum -c -
 With DBRaft installed (recommended, verifies HMAC manifest + SHA-256 before decryption):
 
 `+"```sh"+`
-dbraft restore-archive -manifest manifest.age.json -identity /path/to/age-identity.txt -output recovered.archive
+dbraft restore-archive -manifest manifest.age.json -identity /path/to/age-identity.txt -output %s
 `+"```"+`
 
 Or directly with `+"`age`"+` when DBRaft is unavailable:
 
 `+"```sh"+`
-age --decrypt --identity /path/to/age-identity.txt --output recovered.archive "%s.age"
+age --decrypt --identity /path/to/age-identity.txt --output %s "%s.age"
 `+"```"+`
 
 ## 4. Restore into a separate empty database
@@ -269,6 +274,6 @@ Always restore into a fresh, empty target database first and verify rows before 
 		meta.BackupID, meta.Engine, meta.ArchivePath, meta.SHA256, meta.Bytes,
 		meta.ManifestVersion, meta.GeneratedAt, meta.DBRaftVersion,
 		meta.SHA256, meta.ArchivePath, meta.BackupID, meta.SHA256, meta.BackupID,
-		meta.BackupID, restoreStep,
+		recovered, recovered, meta.BackupID, restoreStep,
 	)
 }

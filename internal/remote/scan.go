@@ -150,6 +150,10 @@ func (c Catalog) Scan(ctx context.Context, opts ScanOptions) (ScanReport, error)
 		}
 		report.Healthy = append(report.Healthy, id)
 	}
+	// An interrupted read looks like an unreadable object; do not report it as one.
+	if err := ctx.Err(); err != nil {
+		return ScanReport{}, err
+	}
 	return report, nil
 }
 

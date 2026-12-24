@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestScanReportsIntegrityIssues(t *testing.T) {
@@ -139,5 +140,25 @@ func TestScanReportsIntegrityIssues(t *testing.T) {
 	clean, err := (Catalog{Destination: cleanDest}).Scan(ctx, ScanOptions{})
 	if err != nil || !clean.OK() || !slices.Equal(clean.Healthy, []string{"only"}) || len(clean.Issues) != 0 {
 		t.Fatalf("clean scan reported issues: %+v, %v", clean, err)
+	}
+}
+
+func TestInterruptedScanIsNotReportedAsCorruption(t *testing.T) {
+	bin, dir := t.TempDir(), t.TempDir()
+	script := "#!/bin/sh\ncase \"$1\" in lsf) printf 'only.age\\nonly.age.json\\n';; *) exec sleep 30;; esac\n"
+	if err := os.WriteFile(filepath.Join(bin, "rclone"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	key := filepath.Join(dir, "key")
+	if err := os.WriteFile(key, []byte(strings.Repeat("k", 32)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("DBRAFT_MANIFEST_KEYRING_FILE", "")
+	t.Setenv("DBRAFT_MANIFEST_KEY_FILE", key)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if report, err := (Catalog{Destination: "fixture:x"}).Scan(ctx, ScanOptions{}); err == nil {
+		t.Fatalf("interrupted scan returned a report: %+v", report)
 	}
 }

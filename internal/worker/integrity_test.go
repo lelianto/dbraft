@@ -16,6 +16,7 @@ type scanCatalog struct {
 	report remote.ScanReport
 	err    error
 	calls  int
+	delay  time.Duration
 }
 
 func (c *scanCatalog) List(context.Context) ([]string, error) { return nil, nil }
@@ -25,6 +26,7 @@ func (c *scanCatalog) Verify(context.Context, string) (remote.Manifest, error) {
 func (c *scanCatalog) Quota(context.Context) (any, error) { return nil, nil }
 func (c *scanCatalog) Scan(_ context.Context, _ remote.ScanOptions) (remote.ScanReport, error) {
 	c.calls++
+	time.Sleep(c.delay)
 	return c.report, c.err
 }
 
@@ -113,5 +115,23 @@ func TestIntegrityScanEndpointAndPersistence(t *testing.T) {
 	persisted, err := reloaded.LastIntegrityReport()
 	if err != nil || persisted == nil || persisted.Scanned != 1 || persisted.Issues[0].BackupID != "bad" {
 		t.Fatalf("report did not survive worker restart: %+v, %v", persisted, err)
+	}
+}
+
+func TestIntegrityScanOutlastsDefaultManagementDeadline(t *testing.T) {
+	previous := managementTimeout
+	managementTimeout = 20 * time.Millisecond
+	defer func() { managementTimeout = previous }()
+	w, err := New(strings.Repeat("w", 32), t.TempDir(), func(context.Context, string, func() error) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := strings.Repeat("m", 32)
+	req := httptest.NewRequest(http.MethodPost, "/manage/integrity/scan", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	out := httptest.NewRecorder()
+	w.Management(token, &scanCatalog{delay: 80 * time.Millisecond}).ServeHTTP(out, req)
+	if out.Code != http.StatusOK {
+		t.Fatalf("completed scan returned %d: %s", out.Code, out.Body)
 	}
 }

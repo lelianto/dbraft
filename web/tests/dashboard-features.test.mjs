@@ -386,6 +386,19 @@ test("real SQLite + real dbraft: enroll, local export, encrypted backup, verify,
   const b1 = await request(`/api/backup?database=${src.id}&id=sqlite-b1`, {}, "run");
   assert.equal(b1.status, 200, await b1.clone().text());
 
+  // The workflow API must not send PostgreSQL-only dump options for other engines.
+  const started = await request("/api/workflows", {kind: "backup", source: src.id});
+  assert.equal(started.status, 202, await started.clone().text());
+  const runID = (await started.json()).id;
+  let run;
+  for (let i = 0; i < 100; i++) {
+    run = (await (await request("/api/workflows")).json()).runs.find(item => item.id === runID);
+    if (run.state !== "running") break;
+    await delay(100);
+  }
+  assert.equal(run.state, "succeeded", run.message);
+  assert.match(run.backupID, /^sqlite-/);
+
   const ver = await request(`/api/recovery?database=${src.id}`, {action: "verify", id: "sqlite-b1"});
   assert.equal(ver.status, 200, await ver.clone().text());
 
@@ -444,6 +457,20 @@ printf '1\\n'
   const cnf = await readFile(captured, "utf8");
   assert.match(cnf, /ssl-mode=VERIFY_IDENTITY/);
   assert.match(cnf, /ssl-ca=/);
+  // mysqldump and mariadb-dump exit on a plain connect-timeout in [client].
+  assert.doesNotMatch(cnf, /^connect-timeout/m);
+
+  // Debian and Ubuntu install MariaDB's client as "mysql"; it rejects ssl-mode.
+  const script = await readFile(join(binDir, "mysql"), "utf8");
+  await writeFile(join(binDir, "mysql"), script.replace("#!/bin/sh\n",
+    "#!/bin/sh\n[ \"$1\" = --version ] && { echo 'mysql from 11.8.6-MariaDB'; exit 0; }\n"), {mode: 0o700});
+  const viaMariaDB = await request("/api/connections", {
+    action: "create", provider: "mysql", name: "MySQL via MariaDB client", connectionURL: "mysql://backup:pw123@127.0.0.1:3306/orders_db", ca,
+  });
+  assert.equal(viaMariaDB.status, 201, await viaMariaDB.clone().text());
+  const mariaCnf = await readFile(captured, "utf8");
+  assert.doesNotMatch(mariaCnf, /ssl-mode/);
+  assert.match(mariaCnf, /ssl-verify-server-cert=1/);
 });
 
 test("audit log records connection, rotation, retention, and delete events without leaking secrets", {timeout: 60_000}, async t => {

@@ -21,6 +21,16 @@ function mysqlIniValue(value: string) {
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
+// The mysql command can be MariaDB's client, which rejects MySQL's ssl-mode option.
+async function usesMariaDBClient(provider: "mysql" | "mariadb", env: NodeJS.ProcessEnv) {
+  try {
+    const {stdout} = await runMysqlClient(provider, ["--version"], {env, signal: AbortSignal.timeout(5_000), maxBuffer: 32_768});
+    return /mariadb/i.test(stdout);
+  } catch {
+    return provider === "mariadb";
+  }
+}
+
 export async function connectionEnv(connection: ConnectionSettings, dir: string, scratch = false): Promise<NodeJS.ProcessEnv> {
   const url = new URL(connection.url);
   const env = serverToolEnv();
@@ -51,7 +61,7 @@ export async function connectionEnv(connection: ConnectionSettings, dir: string,
     const user = decodeURIComponent(url.username);
     const password = decodeURIComponent(url.password);
     const cnfPath = join(dir, "mysql.cnf");
-    const tlsLines = connection.provider === "mariadb"
+    const tlsLines = await usesMariaDBClient(connection.provider, env)
       ? ["ssl=1", "ssl-verify-server-cert=1", `ssl-ca=${mysqlIniValue(root)}`]
       : ["ssl-mode=VERIFY_IDENTITY", `ssl-ca=${mysqlIniValue(root)}`];
     const lines = [
@@ -60,7 +70,8 @@ export async function connectionEnv(connection: ConnectionSettings, dir: string,
       `port=${port}`,
       `user=${mysqlIniValue(user)}`,
       `password=${mysqlIniValue(password)}`,
-      "connect-timeout=10",
+      // The dump tools read this group too and reject connect-timeout without "loose-".
+      "loose-connect-timeout=10",
       ...tlsLines,
     ];
     await writeFile(cnfPath, lines.join("\n") + "\n", {mode: 0o600, flag: "wx"});

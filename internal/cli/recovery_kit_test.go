@@ -119,3 +119,13 @@ func TestRunRecoveryKitCreatesVerifiedOfflineBundleAndFailsClosed(t *testing.T) 
 		t.Fatal("failed recovery kit must not leave an output file behind")
 	}
 }
+
+func TestRecoveryKitRestoresTheFileItDecrypts(t *testing.T) {
+	for engine, file := range map[string]string{"postgres": "recovered.dump", "mongo": "recovered.archive",
+		"mysql": "recovered.sql", "mariadb": "recovered.sql", "sqlite": "recovered.sqlite"} {
+		readme := renderRecoveryKitReadme(recoveryKitMetadata{BackupID: "b", Engine: engine})
+		if strings.Contains(readme, "%!") || strings.Count(readme, "output "+file) != 2 || strings.Count(readme, file) < 3 {
+			t.Fatalf("%s instructions do not use one file name:\n%s", engine, readme)
+		}
+	}
+}
