@@ -130,7 +130,7 @@ for archive in "$live_restored_archive" "$worker_archive"; do
       || live_die "cannot clear the MySQL target before the next restore"
   fi
   mysql_target_used=1
-  if ! mysql_target <"$archive" >"$live_dir/restore.log" 2>&1; then
+  if ! mysql_target --local-infile=0 --binary-mode <"$archive" >"$live_dir/restore.log" 2>&1; then
     cat "$live_dir/restore.log" >&2
     live_die "mysql restore into the target database failed"
   fi

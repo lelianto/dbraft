@@ -313,7 +313,7 @@ export function Management({database, view, historyVersion}: {
       : "0 executions";
     const activeHealth = health?.connections.find(item => item.id === database);
     return <div className="overview-layout">
-      <section className="panel health-summary" aria-label="Backup health summary">
+      <section className="panel stage health-summary" aria-label="Backup health summary">
         <div className="health-summary-header">
           <div className="health-summary-title">
             {activeHealth ? <span className="health-badge" data-health={activeHealth.status}>
@@ -467,9 +467,9 @@ export function Management({database, view, historyVersion}: {
             </ul>}
         </Card>
       </div>
-      <Card className="space-y-3">
-        <div className="panel-header p-0">
-          <h2 className="text-lg font-semibold">Recent audit activity</h2>
+      <Card className="audit-panel space-y-4">
+        <div className="panel-header">
+          <h2>Recent audit activity</h2>
           <div className="flex flex-wrap items-center gap-2">
             <a className={secondaryButton} href={`/api/manage?view=audit&format=json${auditAction.trim() ? `&action=${encodeURIComponent(auditAction.trim())}` : ""}${auditOutcome ? `&outcome=${encodeURIComponent(auditOutcome)}` : ""}`}>
               Export JSON

@@ -1,6 +1,47 @@
 # Changelog
 
-## v0.3.0
+## Unreleased
+
+- Security: MySQL and MariaDB restores now disable local file reads and client commands in dumps. Personal Google workspaces refuse MySQL and MariaDB connections, including saved ones.
+
+### Backup and recovery
+
+- Added full destination integrity scans that check stored archives against their signed manifests.
+- Added an offline Recovery Kit download and time-limited, single-use links for encrypted archives and manifests.
+- Added manifest key inspection, verification, and safe retirement, plus key and age recipient rotation from the dashboard.
+- Added MySQL, MariaDB, and SQLite connections to the dashboard.
+- Fixed dashboard backups and exports for MySQL, MariaDB, and SQLite, including hosts that ship the MariaDB client.
+- Fixed restores into PostgreSQL 16 and older with newer client tools. The container image now ships PostgreSQL 18 client tools.
+- Interrupted local exports no longer leave a partial plaintext dump, and integrity scans can run longer than five minutes.
+
+### Monitoring and access
+
+- Added a backup health summary covering backup freshness, verified recovery, storage, and worker status.
+- Added configurable storage quota alerts with deduplication and recovery notices.
+- Expanded redacted audit logging with filters, pagination, and JSON or CSV export.
+- Personal Google workspaces can keep accounts and audit events in PostgreSQL.
+
+### Installation
+
+- Added a single-container image and a Docker Compose quickstart.
+- Added a cron wrapper for scheduled CLI backups.
+
+### Interface
+
+- Added this public changelog page, linked from the landing page and dashboard.
+- Refreshed the dashboard and public page with a white canvas, Mona Sans, pill buttons, and a highlighted panel for backup health and setup steps.
+- Grouped dashboard navigation into Protect and Restore, moved the setup guide to the top of Connections, and added database logos to the connection catalog.
+- Replaced the three-row mobile navigation with one swipeable row and shortened the mobile connection catalog.
+
+## v0.4.0 (2026-12-17)
+
+- Added selective PostgreSQL backups, dependency discovery, provider metadata, and encrypted restore.
+- Added PostgreSQL migration with masking, restart checkpoints, reconciliation, cutover, and rollback.
+- Added native cron and interval schedules in the dashboard.
+- Added encrypted backup and restore coverage for MySQL, MariaDB, and SQLite.
+- Added a public landing page and an opt-in Google signup flow backed by isolated personal workspaces.
+
+## v0.3.0 (2026-12-16)
 
 - Added dashboard onboarding and a connection catalog for Neon, Supabase, PostgreSQL, and MongoDB, with each saved connection mapped to its backup provider and folder.
 - Added managed backup destinations for Google Drive, S3-compatible storage, and existing rclone remotes. The dashboard can open a Drive folder and shows archive usage separately from provider quota.
@@ -9,7 +50,7 @@
 - Added a managed SendMQ delivery route and dashboard controls for paused schedules and trial runs. Live scheduling requires a SendMQ key with schedule permissions.
 - Added a shared responsive dashboard layout, a pure-black dark theme, and lightweight Light and Dark empty-state illustrations.
 
-## v0.2.0
+## v0.2.0 (2026-12-16)
 
 - Added `dbraft check-config` to validate local tools, encryption settings, and the configured rclone remote before running an encrypted backup.
 - Encrypted backup and recovery now require the manifest HMAC key to be a regular file with group and other permission bits disabled.
@@ -19,6 +60,6 @@
 - Applied the supplied visual identity to the README and dashboard and reorganized installation, CLI, configuration, and recovery guidance.
 - Documented live Google Drive restore drills for PostgreSQL 17, MongoDB 7, Neon PostgreSQL 17, and the Supabase SQL Editor. All restored fixtures matched their sources.
 
-## v0.1.0
+## v0.1.0 (2026-12-16)
 
 [First open-source release](https://github.com/lelianto/dbraft/releases/tag/v0.1.0), published under the Backup Center name. Includes local logical exports, encrypted remote backups with signed manifests, archive recovery, and the optional worker and dashboard.

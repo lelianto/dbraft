@@ -43,6 +43,7 @@ export function dashboardCapabilities() {
     sendmq: !!dbraftEnv("MANAGED_TRIGGER_ORIGIN"),
     alerts: !!dbraftEnv("ALERT_HOSTS"),
     sqlite: !workspaceMode,
+    mysql: !workspaceMode,
   };
 }
 
@@ -236,6 +237,9 @@ export function parseConnection(input: Record<string, unknown>): ConnectionSetti
   const typedProvider = provider as ConnectionProvider;
   if (typeof connectionURL !== "string" || connectionURL.length > 4096 || /[\r\n\0]/.test(connectionURL)) {
     throw new RequestError(400, "Enter a valid database connection URL.");
+  }
+  if (googleWorkspaces() && engineFamily(typedProvider) === "mysql") {
+    throw new RequestError(400, "MySQL and MariaDB are unavailable in personal Google workspaces.");
   }
   if (typedProvider === "sqlite") {
     if (googleWorkspaces()) throw new RequestError(400, "SQLite host files are unavailable in personal Google workspaces.");

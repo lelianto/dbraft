@@ -77,7 +77,7 @@ globalThis.fetch = (url, options) => String(url) === "https://www.googleapis.com
   };
   const readA = await read(a);
   assert.deepEqual(readA.workers, []);
-  assert.deepEqual(readA.capabilities, {googleWorkspaces: true, sendmq: false, alerts: false, sqlite: false});
+  assert.deepEqual(readA.capabilities, {googleWorkspaces: true, sendmq: false, alerts: false, sqlite: false, mysql: false});
   assert.deepEqual((await read(b)).connections, []);
   const create = async (token, name) => {
     const r = await request("/api/connections", token, {action:"create", provider:"postgres", name,
@@ -111,9 +111,15 @@ globalThis.fetch = (url, options) => String(url) === "https://www.googleapis.com
   const local = await request("/api/connections", a, {action:"test", name:"Private database", provider:"postgres",
     connectionURL:"postgresql://synthetic:fixture@127.0.0.1/demo"});
   assert.equal(local.status, 400);
-  const localMysql = await request("/api/connections", a, {action:"test", name:"Private MySQL", provider:"mysql",
-    connectionURL:"mysql://synthetic:fixture@127.0.0.1:3306/demo"});
-  assert.equal(localMysql.status, 400);
+  // A public address proves that the engine is refused, independently of the private-network check.
+  for (const provider of ["mysql", "mariadb"]) {
+    for (const action of ["test", "create"]) {
+      const blocked = await request("/api/connections", a, {action, name:"Public MySQL", provider,
+        connectionURL:provider + "://synthetic:fixture@8.8.8.8:3306/demo"});
+      assert.equal(blocked.status, 400);
+      assert.match((await blocked.json()).error, /MySQL and MariaDB are unavailable/);
+    }
+  }
   const sqliteBlocked = await request("/api/connections", a, {action:"create", name:"Host SQLite", provider:"sqlite",
     connectionURL:"sqlite:///etc/passwd"});
   assert.equal(sqliteBlocked.status, 400);

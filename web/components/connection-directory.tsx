@@ -1,7 +1,8 @@
 "use client";
 
 import {useEffect, useState} from "react";
-import {Database, HardDrive} from "lucide-react";
+import {HardDrive} from "lucide-react";
+import {databaseBrands, databaseLogoPath} from "../lib/database-brands";
 import {dashboardRequest, databaseURL, secondaryButton} from "../lib/dashboard-client";
 import {storageProviderName} from "../lib/storage-label";
 import type {StorageUsage} from "../lib/storage-usage";
@@ -24,25 +25,31 @@ export function isPostgresProvider(provider: string) {
   return provider === "postgres" || provider === "neon" || provider === "supabase";
 }
 
+function ProviderMark({name}: {name: string}) {
+  const brand = databaseBrands.find(item => item.name === name);
+  return brand ? <span className="provider-mark" data-kind={brand.kind} aria-hidden="true"><img src={databaseLogoPath(brand.file)} alt="" width={26} height={26}/></span> : null;
+}
+
 function databaseProvider(provider: string) {
   return databaseProviders.find(item => item.value === provider)?.label ?? "Configured database";
 }
 
-export function SupportedDatabases({connections, enabled, onConnect, workflow, selected, sqliteEnabled = true}: {
+export function SupportedDatabases({connections, enabled, onConnect, workflow, selected, sqliteEnabled = true, mysqlEnabled = true}: {
   connections: WorkerConnection[]; enabled: boolean; onConnect: (provider: string) => void;
-  workflow?: "backup" | "migration"; selected?: string; sqliteEnabled?: boolean;
+  workflow?: "backup" | "migration"; selected?: string; sqliteEnabled?: boolean; mysqlEnabled?: boolean;
 }) {
   return <section aria-labelledby="supported-databases" className="space-y-3">
     <h2 className="text-lg font-semibold" id="supported-databases">{workflow ? "Source provider" : "Supported databases"}</h2>
     <div className="provider-catalog">
       {databaseProviders.filter(provider =>
         (workflow !== "migration" || isPostgresProvider(provider.value)) &&
-        (sqliteEnabled || provider.value !== "sqlite")
+        (sqliteEnabled || provider.value !== "sqlite") &&
+        (mysqlEnabled || (provider.value !== "mysql" && provider.value !== "mariadb"))
       ).map(provider => {
         const count = connections.filter(item => item.provider === provider.value).length;
         const active = workflow ? selected === provider.value : undefined;
         return <Card className="provider-card" key={provider.value} data-selected={active}>
-          <Database size={19} className="text-raft-accent" aria-hidden="true"/>
+          <ProviderMark name={provider.label}/>
           <h3>{provider.label}</h3>
           <p>{provider.description}</p>
           <div className="provider-card-action">
@@ -61,7 +68,7 @@ export function SupportedDatabases({connections, enabled, onConnect, workflow, s
 
 function Destination({destination, backend}: {destination: string; backend: string | null}) {
   return <div className="connection-directory-destination">
-    <HardDrive size={16} className="text-raft-accent" aria-hidden="true"/>
+    <HardDrive size={16} className="text-raft-muted" aria-hidden="true"/>
     <div><strong>{storageProviderName(backend)}</strong><span>{destination}</span></div>
   </div>;
 }

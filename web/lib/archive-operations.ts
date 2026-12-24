@@ -7,6 +7,7 @@ import {promisify} from "node:util";
 import {engineFamily, getManagedConnection, type ManagedConnection} from "./managed-connections";
 import {connectionEnv, runMysqlClient, testConnection} from "./managed-tools";
 import {backupEnv, dbraftBinary} from "./managed-worker";
+import {mysqlClientArgs} from "./mysql-client";
 import {RequestError} from "./request-error";
 
 const exec = promisify(execFile);
@@ -165,7 +166,7 @@ export async function restoreDatabase(connection: ManagedConnection, dir: string
         let stdout: string;
         try {
           stdout = (await runMysqlClient(target.provider as "mysql" | "mariadb",
-            [`--defaults-file=${cnf}`, "--batch", "--skip-column-names", `--execute=${sql}`, targetName],
+            mysqlClientArgs(cnf, "--batch", "--skip-column-names", `--execute=${sql}`, targetName),
             {env, signal, maxBuffer: 32_768})).stdout.trim();
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new RequestError(503, "A required MySQL/MariaDB client tool is missing on the server.");
@@ -176,7 +177,7 @@ export async function restoreDatabase(connection: ManagedConnection, dir: string
       await checkEmpty();
       const path = await recoverArchive(connection, dir, body, signal, false);
       await checkEmpty();
-      await pipeFileToMysql(target.provider, [`--defaults-file=${cnf}`, targetName], path, env, signal);
+      await pipeFileToMysql(target.provider, mysqlClientArgs(cnf, targetName), path, env, signal);
     } else if (target.provider === "mongo") {
       const configuration = join(targetDir, "mongo.yml");
       const {uri} = JSON.parse(await readFile(configuration, "utf8"));

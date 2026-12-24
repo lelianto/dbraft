@@ -213,10 +213,10 @@ func renderRecoveryKitReadme(meta recoveryKitMetadata) string {
 		restoreStep = "mongorestore --uri=\"$TARGET_MONGO_URI\" --archive=recovered.archive --gzip"
 	case "mysql":
 		recovered = "recovered.sql"
-		restoreStep = "mysql --defaults-extra-file=target.cnf \"$TARGET_DATABASE\" < recovered.sql"
+		restoreStep = "mysql --defaults-extra-file=target.cnf --local-infile=0 --binary-mode \"$TARGET_DATABASE\" < recovered.sql"
 	case "mariadb":
 		recovered = "recovered.sql"
-		restoreStep = "mariadb --defaults-extra-file=target.cnf \"$TARGET_DATABASE\" < recovered.sql"
+		restoreStep = "mariadb --defaults-extra-file=target.cnf --local-infile=0 --binary-mode \"$TARGET_DATABASE\" < recovered.sql"
 	case "sqlite":
 		recovered = "recovered.sqlite"
 		restoreStep = "sqlite3 recovered.sqlite 'PRAGMA integrity_check;' && cp recovered.sqlite /path/to/target.sqlite"

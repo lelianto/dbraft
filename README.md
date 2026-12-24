@@ -121,7 +121,7 @@ Open [http://127.0.0.1:3000/#connections](http://127.0.0.1:3000/#connections) an
 
 ## Dashboard Navigation Map
 
-In self-hosted mode, views live at `/#<view>`. When `DBRAFT_PUBLIC_LANDING=1` or `DBRAFT_GOOGLE_WORKSPACES=1` is enabled (as on `dbraft.com`), the public landing page is served at `/` and the authenticated dashboard lives at `/dashboard#<view>`.
+In self-hosted mode, views live at `/#<view>`. When `DBRAFT_PUBLIC_LANDING=1` or `DBRAFT_GOOGLE_WORKSPACES=1` is enabled (as on `dbraft.com`), the public landing page is served at `/` and the authenticated dashboard lives at `/dashboard#<view>`. The release history at `/changelog` is public in every mode.
 
 | Sidebar View | Route Hash | What You Can Do | Backing Component & API |
 | --- | --- | --- | --- |

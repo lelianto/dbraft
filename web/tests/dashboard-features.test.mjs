@@ -427,6 +427,7 @@ test("MySQL and MariaDB connection enrollment, TLS options file generation, and 
   const captured = join(dir, "captured-mysql.cnf");
   // Capture the generated defaults-file to verify strict TLS + private 0600 permissions
   await writeFile(join(binDir, "mysql"), `#!/bin/sh
+printf '%s\\n' "$@" > "${captured}.args"
 for arg in "$@"; do
   case "$arg" in
     --defaults-file=*)
@@ -457,6 +458,9 @@ printf '1\\n'
   const cnf = await readFile(captured, "utf8");
   assert.match(cnf, /ssl-mode=VERIFY_IDENTITY/);
   assert.match(cnf, /ssl-ca=/);
+  const args = (await readFile(`${captured}.args`, "utf8")).trim().split("\n");
+  assert.match(args[0], /^--defaults-file=/);
+  assert.ok(args.includes("--local-infile=0") && args.includes("--binary-mode"));
   // mysqldump and mariadb-dump exit on a plain connect-timeout in [client].
   assert.doesNotMatch(cnf, /^connect-timeout/m);
 
