@@ -23,4 +23,6 @@ DBRaft is written for developers and small teams. Use plain language and name th
 | Ivory | `#F8F7F2` | Light backgrounds and dark-mode wordmark |
 | Slate | `#516173` | Secondary text on light backgrounds |
 
-Use Geist for interface headings and body copy and IBM Plex Mono for commands, code, and configuration. The SVG wordmark uses outlined paths and has no font dependency. GitHub renders Markdown with its own typefaces.
+The dashboard and public page use a white canvas, deep ink `#10252B` for text and primary actions, and a pale blue `#E5EFF8` panel for the most important content on a page. Reserve the interface teal `#00697A` for healthy, verified, and selected states. The dark theme stays pure black.
+
+Use Mona Sans for interface headings and body copy and IBM Plex Mono for commands, code, and configuration. The SVG wordmark uses outlined paths and has no font dependency. GitHub renders Markdown with its own typefaces.

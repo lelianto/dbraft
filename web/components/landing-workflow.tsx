@@ -1,22 +1,22 @@
 "use client";
 
 import {useState} from "react";
-import {Check, Clock3, Database, Route} from "lucide-react";
+import {CircleCheck} from "lucide-react";
 
 const examples = [
-  {name: "Backup", title: "Encrypted PostgreSQL backup", label: "Local rclone remote", icon: Database, steps: [
+  {name: "Backup", title: "Encrypted PostgreSQL backup", label: "Local rclone remote", steps: [
     ["Export", "Capture schema and data with pg_dump"],
     ["Encrypt", "Create an age-encrypted archive"],
     ["Upload", "Write the archive and signed manifest"],
     ["Verify", "Read back ciphertext and validate its checksum"],
   ]},
-  {name: "Recovery", title: "Restore an encrypted backup", label: "Empty PostgreSQL target", icon: Clock3, steps: [
+  {name: "Recovery", title: "Restore an encrypted backup", label: "Empty PostgreSQL target", steps: [
     ["Choose a recovery point", "Find the backup in Recovery"],
     ["Verify and decrypt", "Check the manifest and use the age identity"],
     ["Restore", "Load the native archive into an empty database"],
     ["Check the result", "Confirm that sample rows and a view were recovered"],
   ]},
-  {name: "Migration", title: "Rehearse a PostgreSQL cutover", label: "Isolated scratch database", icon: Route, steps: [
+  {name: "Migration", title: "Rehearse a PostgreSQL cutover", label: "Isolated scratch database", steps: [
     ["Export and verify", "Prepare the source archive and checkpoint"],
     ["Mask and restore", "Transform the fixture in an isolated scratch database"],
     ["Reconcile", "Check the target against the migration policy"],
@@ -26,8 +26,8 @@ const examples = [
 
 export function LandingWorkflow() {
   const [selected, setSelected] = useState(0);
-  const {title, label, icon: Icon, steps} = examples[selected];
-  return <figure className="landing-diagram" aria-label="Interactive DBRaft workflow examples">
+  const {title, label, steps} = examples[selected];
+  return <figure className="landing-diagram stage" aria-label="Interactive DBRaft workflow examples">
     <div className="landing-diagram-toolbar">
       <div className="landing-workflow-picker" role="group" aria-label="Workflow example">
         {examples.map(({name}, index) => <button type="button" key={name} aria-pressed={selected === index}
@@ -36,14 +36,11 @@ export function LandingWorkflow() {
       <span className="landing-example-tag">Synthetic data</span>
     </div>
     <div className="landing-diagram-detail" aria-live="polite">
-      <div className="landing-diagram-source">
-        <Icon size={19} aria-hidden="true"/>
-        <div><h2>{title}</h2><small>{label}</small></div>
-      </div>
+      <div className="landing-diagram-source"><h2>{title}</h2><p>{label}</p></div>
       <ol>
-        {steps.map(([name, description]) => <li key={name}>
-          <span className="landing-step-icon"><Check size={14} aria-hidden="true"/></span>
-          <div><strong>{name}</strong><small>{description}</small></div>
+        {steps.map(([name, description], index) => <li key={name}>
+          <span className="landing-step-number" aria-hidden="true">{index === steps.length - 1 ? <CircleCheck size={20}/> : index + 1}</span>
+          <div><strong>{name}</strong><p>{description}</p></div>
         </li>)}
       </ol>
     </div>

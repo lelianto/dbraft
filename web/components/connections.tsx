@@ -11,7 +11,7 @@ import {BackupSetupGuide} from "./backup-setup-guide";
 import {ConnectionDirectory, databaseProviders, SupportedDatabases, type WorkerConnection} from "./connection-directory";
 
 type Connection = ManagedConnectionSummary;
-type Capabilities = {googleWorkspaces: boolean; sendmq: boolean; alerts: boolean; sqlite: boolean};
+type Capabilities = {googleWorkspaces: boolean; sendmq: boolean; alerts: boolean; sqlite: boolean; mysql: boolean};
 type Inventory = {enabled: boolean; connections: Connection[]; workers?: WorkerConnection[]; backends?: Record<string, string>; capabilities?: Capabilities};
 
 export function Connections({database, onConnect}: {database: string; onConnect: (id: string) => void}) {
@@ -129,14 +129,17 @@ export function Connections({database, onConnect}: {database: string; onConnect:
     selectedProvider === "sqlite" ? "Enter the absolute file path on the DBRaft host (for example sqlite:///var/lib/app/data.db). Uses SQLite online backup." :
       "Use the PostgreSQL URL for a dedicated backup role. The server needs network access and the CA for the database certificate.";
   const sqliteAllowed = inventory?.capabilities?.sqlite !== false;
-  const availableProviders = databaseProviders.filter(item => sqliteAllowed || item.value !== "sqlite");
+  const mysqlAllowed = inventory?.capabilities?.mysql !== false;
+  const availableProviders = databaseProviders.filter(item => (sqliteAllowed || item.value !== "sqlite") &&
+    (mysqlAllowed || (item.value !== "mysql" && item.value !== "mariadb")));
 
   const managed = inventory?.connections.find(connection => connection.id === database);
   const workers = inventory?.workers ?? [];
 
   return <div className="dashboard-stack">
+    {inventory?.enabled && <BackupSetupGuide connection={managed} onOpenDatabase={() => openForm(provider)}/>}
     {inventory && <>
-      <SupportedDatabases connections={inventory.connections} enabled={inventory.enabled} sqliteEnabled={sqliteAllowed} onConnect={openForm}/>
+      <SupportedDatabases connections={inventory.connections} enabled={inventory.enabled} sqliteEnabled={sqliteAllowed} mysqlEnabled={mysqlAllowed} onConnect={openForm}/>
       <ConnectionDirectory connections={inventory.connections} workers={workers} backends={inventory.backends ?? {}} active={database}
         onManage={id => {onConnect(id); requestAnimationFrame(() => document.getElementById("managed-connection")?.focus());}}
         onView={onConnect}/>
@@ -145,7 +148,6 @@ export function Connections({database, onConnect}: {database: string; onConnect:
     <div aria-live="polite" className="empty:hidden">
       {(busy || message) && <p className={failed ? "notice notice-error" : "notice"}>{busy ? "Testing the database connection…" : message}</p>}
     </div>
-    {inventory?.enabled && <BackupSetupGuide connection={managed} onOpenDatabase={() => openForm(provider)}/>}
     {inventory?.enabled && formOpen && <Card className="space-y-4 setup-section" id="database-form" tabIndex={-1}>
       <h2 className="text-lg font-semibold">{duplicate ? `Add a destination for ${duplicate.name}` : editing ? "Update database credentials" : "Add a database"}</h2>
       <form key={duplicate ? duplicate.id + "-copy" : editing?.id || "new"} className="dashboard-form grid gap-3" onSubmit={submit}>

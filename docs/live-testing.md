@@ -9,7 +9,7 @@ Setiap uji live melakukan hal berikut:
 3. Mengisi fixture sintetis di schema/database `dbraft_live`.
 4. Menjalankan backup terenkripsi, restore by ID, restore by manifest, dan membandingkan kedua hasil.
 5. Menolak manifest yang diubah dan age identity yang salah, tanpa meninggalkan file terdekripsi.
-6. Melakukan restore native ke database target kosong, lalu membandingkan snapshot data, sequence, view, trigger, index, dan RLS dengan sumber.
+6. Melakukan restore ke database target kosong (PostgreSQL lewat `dbraft restore`, engine lain dengan tool native), lalu membandingkan snapshot data, sequence, view, trigger, index, dan RLS dengan sumber.
 7. Menghapus schema/database uji, objek remote milik uji, dan folder sementara.
 
 Default storage adalah rclone backend `local` di folder sementara. Untuk menguji storage cloud (S3, Google Drive, R2, dan lain-lain), set `DBRAFT_REMOTE` dan `RCLONE_CONFIG` (atau variabel `RCLONE_CONFIG_<REMOTE>_*`) sebelum menjalankan skrip.

@@ -27,6 +27,7 @@ npm test
 
 ## Maintainer release checklist
 
+- Rename `Unreleased` in `CHANGELOG.md` to `vX.Y.Z (YYYY-MM-DD)`. The dashboard build renders this file at `/changelog` and fails on headings it cannot parse.
 - Keep pull requests and the Go and dashboard status checks required on the default branch.
 - Enable private vulnerability reporting, Dependabot alerts, and available secret protection in the repository settings.
 - Review the license and scan the full Git history before changing repository visibility.

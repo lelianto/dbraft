@@ -58,7 +58,7 @@ export async function workerManagement(db: Database, path: string, method = "GET
     body: body ? JSON.stringify(body) : undefined,
     redirect: "error",
     cache: "no-store",
-    signal: AbortSignal.timeout(method === "POST" ? 305_000 : 20_000),
+    signal: AbortSignal.timeout(method !== "POST" ? 20_000 : path.startsWith("integrity/scan") ? 1_805_000 : 305_000),
   });
 }
 

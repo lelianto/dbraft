@@ -1,7 +1,7 @@
 "use client";
 
 import {useCallback, useEffect, useRef, useState} from "react";
-import {Database, LogOut, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Plus, ShieldCheck, Sun} from "lucide-react";
+import {Database, LogOut, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Plus, ScrollText, Sun} from "lucide-react";
 import {toast, Toaster} from "sonner";
 import {Management} from "./management";
 import {Recovery} from "./recovery";
@@ -28,6 +28,11 @@ const views = {
 } as const;
 type View = keyof typeof views;
 const viewNames = Object.keys(views) as View[];
+const navigation: {label?: string; views: View[]}[] = [
+  {views: ["overview", "connections"]},
+  {label: "Protect", views: ["backup", "schedules", "retention"]},
+  {label: "Restore", views: ["recovery", "migration"]},
+];
 const themes = [
   {value: "system", label: "System"},
   {value: "light", label: "Light"},
@@ -127,6 +132,7 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
   const [historyVersion, setHistoryVersion] = useState(0);
   const [inventoryVersion, setInventoryVersion] = useState(0);
   const backupButton = useRef<HTMLButtonElement>(null);
+  const nav = useRef<HTMLElement>(null);
   const selectConnection = useCallback((id: string) => {
     setDatabase(id);
     setInventoryVersion(version => version + 1);
@@ -167,6 +173,15 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
     return () => window.removeEventListener("hashchange", syncView);
   }, []);
 
+  // Keep the current page visible in the swipeable mobile navigation.
+  useEffect(() => {
+    const row = nav.current;
+    const link = row?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!row || !link || row.scrollWidth <= row.clientWidth) return;
+    const offset = link.getBoundingClientRect().left - row.getBoundingClientRect().left;
+    row.scrollLeft += offset - (row.clientWidth - link.offsetWidth) / 2;
+  }, [view]);
+
   useEffect(() => {
     let current = true;
     dashboardRequest<{connections: DatabaseOption[]; account?: AccountProfile}>("/api/manage?view=inventory").then(data => {
@@ -197,14 +212,20 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
         <img className="brand-light" alt="" src="/brand/dbraft-logo.svg" width={139} height={43}/>
         <img className="brand-dark" alt="" src="/brand/dbraft-logo-dark.svg" width={139} height={43}/>
       </a>
-      <nav aria-label="Dashboard" className="dashboard-nav">
-        {viewNames.map(name => {
-          const {label} = views[name];
-          return <a key={name} href={"#" + name} aria-current={view === name ? "page" : undefined} aria-label={label} title={label}>
-            <svg width="17" height="17" aria-hidden="true" focusable="false"><use href={"/icons/dashboard.svg#" + name}/></svg><span>{label}</span>
-          </a>;
-        })}
+      <nav ref={nav} aria-label="Dashboard" className="dashboard-nav">
+        {navigation.map(group => <div key={group.views[0]} className="dashboard-nav-group">
+          {group.label && <p className="dashboard-nav-label">{group.label}</p>}
+          {group.views.map(name => {
+            const {label} = views[name];
+            return <a key={name} href={"#" + name} aria-current={view === name ? "page" : undefined} aria-label={label} title={label}>
+              <svg width="17" height="17" aria-hidden="true" focusable="false"><use href={"/icons/dashboard.svg#" + name}/></svg><span>{label}</span>
+            </a>;
+          })}
+        </div>)}
       </nav>
+      <a href="/changelog" className="sidebar-changelog" aria-label="Changelog" title="Changelog">
+        <ScrollText size={17} strokeWidth={1.75} aria-hidden="true"/><span>Changelog</span>
+      </a>
     </aside>
 
     <div className="dashboard-body">
@@ -234,7 +255,7 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
       <main id="main-content" className="dashboard-main" tabIndex={-1}>
         <header className="page-heading">
           <div>
-            {personalWorkspace && <p>{account?.email ? `Personal workspace · ${account.email}` : "Personal workspace"}</p>}
+            {personalWorkspace && <p className="page-workspace">{account?.email ? `Personal workspace · ${account.email}` : "Personal workspace"}</p>}
             <h1>{currentView.title}</h1>
             <p>{currentView.description}</p>
           </div>

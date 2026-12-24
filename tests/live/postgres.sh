@@ -50,11 +50,11 @@ psql_target() {
   PGSSLROOTCERT="$TARGET_PGSSLROOTCERT" PGSSLMODE=verify-full \
   psql -X -q -v ON_ERROR_STOP=1 "$@"
 }
-pg_restore_target() {
+dbraft_restore_target() {
   PGHOST="$TARGET_PGHOST" PGPORT="$TARGET_PGPORT" PGUSER="$TARGET_PGUSER" \
   PGDATABASE="$TARGET_PGDATABASE" PGPASSFILE="$TARGET_PGPASSFILE" \
   PGSSLROOTCERT="$TARGET_PGSSLROOTCERT" PGSSLMODE=verify-full \
-  pg_restore "$@"
+  "$DBRAFT_TEST_BIN" restore "$@"
 }
 
 live_extra_cleanup() {
@@ -106,9 +106,13 @@ live_remote_roundtrip "$source_name" "recovered.dump"
 pg_restore --list "$live_restored_archive" >/dev/null || live_die "restored archive is not a valid pg_restore archive"
 
 live_pg_target_used=1
-pg_restore_target --exit-on-error --no-owner --no-privileges --single-transaction \
-  --dbname="$TARGET_PGDATABASE" "$live_restored_archive" >/dev/null \
-  || live_die "pg_restore into the target database failed"
+dbraft_restore_target -id "$live_backup_id" -identity "$DBRAFT_AGE_IDENTITY" \
+  -target-db "$TARGET_PGDATABASE" >/dev/null \
+  || live_die "dbraft restore into the target database failed"
+if dbraft_restore_target -id "$live_backup_id" -identity "$DBRAFT_AGE_IDENTITY" \
+    -target-db "$TARGET_PGDATABASE" >/dev/null 2>&1; then
+  live_die "dbraft restore accepted a target database that is not empty"
+fi
 
 target_state="$(psql_target -At -f "$script_dir/postgres-verify.sql")" || live_die "target verification query failed"
 printf '%s\n' "$source_state" >"$live_dir/source-state.txt"

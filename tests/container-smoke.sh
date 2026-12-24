@@ -41,7 +41,8 @@ docker run --rm --entrypoint sh "$IMAGE_TAG" -c '
   command -v age >/dev/null
   command -v rclone >/dev/null
   command -v psql >/dev/null
-  command -v pg_dump >/dev/null
+  command -v pg_restore >/dev/null
+  test "$(pg_dump --version | sed "s/[^0-9]*\([0-9]*\).*/\1/")" -ge 17
   command -v sqlite3 >/dev/null
   command -v mysqldump >/dev/null
 '

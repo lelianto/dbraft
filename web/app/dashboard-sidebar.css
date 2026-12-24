@@ -1,13 +1,15 @@
 .dashboard-sidebar {
   position: sticky;
   top: 0;
+  display: flex;
+  flex-direction: column;
   height: 100dvh;
-  padding: 22px 14px;
+  overflow-y: auto;
+  padding: 20px 14px;
   background: var(--raft-sidebar);
-  border-right: 1px solid var(--raft-line);
 }
 
-.brand-link { display: inline-flex; margin: 0 0 28px 4px; align-items: center; }
+.brand-link { display: inline-flex; flex: none; align-self: flex-start; margin: 0 0 22px 4px; align-items: center; }
 .brand-dark { display: none; }
 :root[data-theme="dark"] .brand-light { display: none; }
 :root[data-theme="dark"] .brand-dark { display: block; }
@@ -17,54 +19,67 @@
 }
 @media (min-width: 761px) {
   :root[data-sidebar="collapsed"] .dashboard-shell { grid-template-columns: 72px minmax(0, 1fr); }
-  :root[data-sidebar="collapsed"] .dashboard-sidebar { padding-inline: 12px; }
+  :root[data-sidebar="collapsed"] .dashboard-sidebar { padding-inline: 14px; }
   :root[data-sidebar="collapsed"] .brand-link { width: 42px; margin-left: 0; overflow: hidden; }
   :root[data-sidebar="collapsed"] .brand-link img { flex: none; max-width: none; }
-  :root[data-sidebar="collapsed"] .dashboard-nav a { justify-content: center; padding-inline: 0; }
-  :root[data-sidebar="collapsed"] .dashboard-nav a span { display: none; }
+  :root[data-sidebar="collapsed"] :is(.dashboard-nav a, .sidebar-changelog) { justify-content: center; padding-inline: 0; }
+  :root[data-sidebar="collapsed"] :is(.dashboard-nav a, .sidebar-changelog) span,
+  :root[data-sidebar="collapsed"] .dashboard-nav-label { display: none; }
 }
-.dashboard-nav { display: flex; flex-direction: column; gap: 5px; }
-.dashboard-nav a {
+.dashboard-nav { display: flex; flex-direction: column; gap: 22px; }
+.dashboard-nav-group { display: flex; flex-direction: column; gap: 2px; }
+.dashboard-nav-label { padding: 0 14px 6px; color: var(--raft-muted); font-size: .8125rem; }
+.sidebar-changelog { flex: none; margin-top: auto; }
+.dashboard-nav a, .sidebar-changelog {
   display: flex;
   align-items: center;
   gap: 11px;
-  min-height: 43px;
-  padding: 0 13px;
-  border: 1px solid transparent;
-  border-radius: 8px;
+  min-height: 42px;
+  padding: 0 14px;
+  border-radius: 999px;
   color: var(--raft-muted);
-  font-size: .875rem;
+  font-size: .9375rem;
   font-weight: 500;
   white-space: nowrap;
+  transition: background-color .15s, color .15s;
 }
-.dashboard-nav a:hover { background: var(--raft-subtle); color: var(--raft-text); }
+.dashboard-nav a:hover, .sidebar-changelog:hover { background: var(--raft-hover); color: var(--raft-text); }
 .dashboard-nav a[aria-current="page"] {
-  background: var(--raft-tint);
-  color: var(--raft-accent);
-  font-weight: 600;
+  background: var(--raft-raised);
+  box-shadow: var(--raft-shadow);
+  color: var(--raft-text);
 }
 
 .dashboard-nav svg {
   flex: none;
   fill: none;
   stroke: currentColor;
-  stroke-width: 2;
+  stroke-width: 1.75;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.dashboard-nav a[aria-current="page"] svg { color: var(--raft-accent); }
 
 @media (max-width: 760px) {
-  .dashboard-sidebar { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--raft-line); padding: 9px 14px 8px; }
-  .brand-link { margin: 0 0 7px; }
-  :root[data-sidebar="collapsed"] .dashboard-sidebar { padding-bottom: 6px; }
+  .dashboard-sidebar { position: relative; height: auto; overflow: visible; padding: 10px 16px 6px; }
+  .brand-link { margin: 0 0 6px; }
   :root[data-sidebar="collapsed"] .brand-link { margin-bottom: 0; }
   :root[data-sidebar="collapsed"] .dashboard-nav { display: none; }
   .brand-link img { width: 112px; height: auto; }
-  .dashboard-nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; padding: 2px 0 4px; }
-  .dashboard-nav a { min-height: 44px; justify-content: center; padding-inline: 3px; gap: 5px; font-size: .75rem; }
-  .dashboard-nav svg { width: 14px; flex: none; }
-}
-
-@media (max-width: 360px) {
-  .dashboard-nav a { flex-direction: column; gap: 3px; }
+  .sidebar-changelog { position: absolute; top: 5px; right: 8px; min-height: 44px; margin: 0; }
+  /* One swipeable row keeps the page content above the fold. */
+  .dashboard-nav {
+    flex-direction: row;
+    gap: 4px;
+    margin-inline: -16px;
+    padding: 3px 16px 8px;
+    overflow-x: auto;
+    scroll-padding-inline: 48px;
+    scrollbar-width: none;
+  }
+  .dashboard-nav::-webkit-scrollbar { display: none; }
+  .dashboard-nav-group { display: contents; }
+  .dashboard-nav-label { display: none; }
+  .dashboard-nav a { flex: none; min-height: 44px; gap: 8px; }
+  .dashboard-nav a:focus-visible { outline-offset: -2px; }
 }

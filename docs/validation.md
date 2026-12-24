@@ -49,6 +49,16 @@ Data sintetis pada akun dan resource sekali pakai yang seluruhnya dibersihkan se
 | 2026-12-17 | Produksi `dbraft.com` (audit isolasi lintas akun dua arah saat worker & jadwal aktif) | Akses lintas akun Akun 2 -> Akun 1 (11 endpoint termasuk cross-target restore & workflow) dan Akun 1 -> Akun 2 (13 endpoint termasuk cross-target restore) | Lulus; seluruh endpoint lintas akun mengembalikan `404` dan nol kebocoran di daftar koneksi, history, workflow, maupun recovery | Integrasi single-host (Google Drive OAuth, SendMQ, External Alerts) sengaja dinonaktifkan pada mode Google Workspaces |
 | 2026-12-17 | Live Neon PostgreSQL 17 & Supabase PostgreSQL 17 (Session pooler port 5432) | Backup selektif, restore ke database kosong, penolakan target berisi, checkpoint resume, migrasi bermasking, serta cutover & rollback libpq | Lulus pada Neon dan Supabase | Detail lengkap di [validation-plan-1-2.md](validation-plan-1-2.md) |
 
+## Bukti end-to-end dashboard dan CLI 25 Desember 2026
+
+Data sintetis pada database sekali pakai yang dihapus setelah uji. Storage memakai remote rclone `local`. Dashboard dijalankan dari build produksi di komputer uji dengan binary DBRaft asli: buat koneksi, cek, backup workflow, ekspor, restore, serta penolakan konfirmasi salah, age identity salah, dan target yang sudah berisi.
+
+| Tanggal | Provider / jalur | Skenario | Hasil |
+| --- | --- | --- | --- |
+| 2026-12-25 | Neon PostgreSQL 17.12 (direct endpoint, TLS `verify-full`) | `tests/live/neon.sh` dengan `dbraft restore`, lalu alur dashboard di atas | Lulus; data, sequence, view, trigger, index, dan RLS cocok |
+| 2026-12-25 | Supabase PostgreSQL 17.12 (Session pooler port 5432, TLS `verify-full`) | `tests/live/supabase.sh` dengan `dbraft restore`, lalu alur dashboard di atas | Lulus; data, sequence, view, trigger, index, dan RLS cocok |
+| 2026-12-25 | PostgreSQL 16 dan 17, MySQL 8.4, MariaDB 11.4, MongoDB 8.0 (container lokal, TLS) | Skrip `tests/live/` dan alur dashboard di atas | Lulus; data cocok |
+
 ## Uji integritas storage lokal
 
 | Tanggal | Skenario | Hasil | Perintah |

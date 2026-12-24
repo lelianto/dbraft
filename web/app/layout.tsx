@@ -1,4 +1,4 @@
-import "@fontsource-variable/manrope";
+import "@fontsource-variable/mona-sans";
 import "@fontsource/ibm-plex-mono/400.css";
 import "./globals.css";
 import type { Metadata } from "next";

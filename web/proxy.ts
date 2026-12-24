@@ -3,7 +3,9 @@ import {dbraftEnv} from "./lib/env";
 import {databaseBrands, databaseLogoPath} from "./lib/database-brands";
 import {googleSubject} from "./lib/google-workspace-auth";
 import {googleWorkspaces} from "./lib/workspace-context";
-const publicLandingPaths = new Set(["/", "/brand/dbraft-logo-dark.svg", ...databaseBrands.map(({file}) => databaseLogoPath(file))]);
+// Static project information with no workspace data. Public even when the landing page is off.
+const publicPaths = new Set(["/changelog", "/brand/dbraft-logo.svg", "/brand/dbraft-logo-dark.svg"]);
+const publicLandingPaths = new Set(["/", ...databaseBrands.map(({file}) => databaseLogoPath(file))]);
 async function equal(a:string,b:string){
  const enc=new TextEncoder();
  const [x,y]=await Promise.all([crypto.subtle.digest("SHA-256",enc.encode(a)),crypto.subtle.digest("SHA-256",enc.encode(b))]);
@@ -14,6 +16,7 @@ async function equal(a:string,b:string){
 export async function proxy(req:NextRequest){
  if(["GET","HEAD"].includes(req.method) && req.nextUrl.pathname==="/api/health")
   return NextResponse.next({headers:{"Cache-Control":"no-store"}});
+ if(["GET","HEAD"].includes(req.method) && publicPaths.has(req.nextUrl.pathname))return NextResponse.next();
  if(dbraftEnv("PUBLIC_LANDING")==="1" && ["GET","HEAD"].includes(req.method) &&
     publicLandingPaths.has(req.nextUrl.pathname))return NextResponse.next();
  if(googleWorkspaces()){

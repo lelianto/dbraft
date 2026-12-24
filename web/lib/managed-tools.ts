@@ -6,6 +6,7 @@ import {join} from "node:path";
 import {promisify} from "node:util";
 import {dbraftEnv} from "./env";
 import type {ConnectionSettings} from "./managed-connections";
+import {mysqlClientArgs} from "./mysql-client";
 import {RequestError} from "./request-error";
 import {googleWorkspaces} from "./workspace-context";
 import {workspacePostgresAddress} from "./workspace-network";
@@ -21,12 +22,26 @@ function mysqlIniValue(value: string) {
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
+// The mysql command can be MariaDB's client, which rejects MySQL's ssl-mode option.
+async function usesMariaDBClient(provider: "mysql" | "mariadb", env: NodeJS.ProcessEnv) {
+  try {
+    const {stdout} = await runMysqlClient(provider, ["--version"], {env, signal: AbortSignal.timeout(5_000), maxBuffer: 32_768});
+    return /mariadb/i.test(stdout);
+  } catch {
+    return provider === "mariadb";
+  }
+}
+
 export async function connectionEnv(connection: ConnectionSettings, dir: string, scratch = false): Promise<NodeJS.ProcessEnv> {
   const url = new URL(connection.url);
   const env = serverToolEnv();
   if (connection.provider === "sqlite") {
     if (googleWorkspaces()) throw new RequestError(400, "SQLite host files are unavailable in personal Google workspaces.");
     return {...env, DBRAFT_SQLITE_PATH: decodeURIComponent(url.pathname)};
+  }
+  if (googleWorkspaces() && (connection.provider === "mysql" || connection.provider === "mariadb")) {
+    // Also covers connections saved before this restriction, including scheduled workers.
+    throw new RequestError(400, "MySQL and MariaDB are unavailable in personal Google workspaces.");
   }
   const caFile = join(dir, "db-ca.pem");
   if (googleWorkspaces() && connection.provider === "mongo" &&
@@ -51,7 +66,7 @@ export async function connectionEnv(connection: ConnectionSettings, dir: string,
     const user = decodeURIComponent(url.username);
     const password = decodeURIComponent(url.password);
     const cnfPath = join(dir, "mysql.cnf");
-    const tlsLines = connection.provider === "mariadb"
+    const tlsLines = await usesMariaDBClient(connection.provider, env)
       ? ["ssl=1", "ssl-verify-server-cert=1", `ssl-ca=${mysqlIniValue(root)}`]
       : ["ssl-mode=VERIFY_IDENTITY", `ssl-ca=${mysqlIniValue(root)}`];
     const lines = [
@@ -60,7 +75,8 @@ export async function connectionEnv(connection: ConnectionSettings, dir: string,
       `port=${port}`,
       `user=${mysqlIniValue(user)}`,
       `password=${mysqlIniValue(password)}`,
-      "connect-timeout=10",
+      // The dump tools read this group too and reject connect-timeout without "loose-".
+      "loose-connect-timeout=10",
       ...tlsLines,
     ];
     await writeFile(cnfPath, lines.join("\n") + "\n", {mode: 0o600, flag: "wx"});
@@ -105,9 +121,8 @@ export async function testConnection(connection: ConnectionSettings, signal: Abo
       const {stdout} = await exec("sqlite3", ["-batch", "-bail", "-readonly", "-cmd", ".timeout 5000", env.DBRAFT_SQLITE_PATH!, "PRAGMA integrity_check;"], opts);
       if (stdout.trim() !== "ok") throw Error("SQLite integrity check failed");
     } else if (connection.provider === "mysql" || connection.provider === "mariadb") {
-      await runMysqlClient(connection.provider, [
-        `--defaults-file=${env.DBRAFT_MYSQL_CONFIG!}`, "--batch", "--skip-column-names", "--execute=SELECT 1", env.DBRAFT_MYSQL_DATABASE!,
-      ], opts);
+      await runMysqlClient(connection.provider, mysqlClientArgs(env.DBRAFT_MYSQL_CONFIG!,
+        "--batch", "--skip-column-names", "--execute=SELECT 1", env.DBRAFT_MYSQL_DATABASE!), opts);
     } else if (connection.provider === "mongo") {
       const script = join(dir, "ping.js");
       const {uri} = JSON.parse(await readFile(join(dir, "mongo.yml"), "utf8"));
