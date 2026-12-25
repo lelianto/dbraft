@@ -130,7 +130,7 @@ func (c Catalog) Restore(ctx context.Context, id, identity, dest string) (backup
 	if err != nil {
 		return backup.Result{}, err
 	}
-	return backup.Run(ctx, decryptSource{m, identity}, dest)
+	return recoverTo(ctx, m, identity, dest)
 }
 
 func (c Catalog) authenticatedManifest(ctx context.Context, id string) (Manifest, error) {

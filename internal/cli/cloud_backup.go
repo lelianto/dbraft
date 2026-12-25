@@ -83,9 +83,6 @@ func runBackup(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := comp.apply(); err != nil {
-		return err
-	}
 	if err := checkBackupTools(*source); err != nil {
 		return err
 	}

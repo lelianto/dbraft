@@ -32,7 +32,7 @@ func TestResolveDefaultsPreserveFormats(t *testing.T) {
 }
 func TestResolveGzipAndNone(t *testing.T) {
 	cfg, _ := Parse("gzip", "9")
-	if r := cfg.Resolve("mongo"); !r.Outer || r.Native || *r.Level != 9 {
+	if r := cfg.Resolve("mongo"); !r.Outer || !r.Native || NeedsUnwrap(&r) || *r.Level != 9 {
 		t.Errorf("mongo level: %+v", r)
 	}
 	cfg, _ = Parse("gzip", "")
@@ -48,6 +48,31 @@ func TestResolveGzipAndNone(t *testing.T) {
 	}
 	if r := cfg.Resolve("mongo"); r.Algorithm != "none" || r.Native {
 		t.Errorf("mongo none: %+v", r)
+	}
+}
+func TestEmptyAndCorruptStreamsFail(t *testing.T) {
+	level := 6
+	var buf bytes.Buffer
+	w, err := Wrap(&buf, Resolved{Algorithm: "gzip", Level: &level, Outer: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err == nil || buf.Len() != 0 {
+		t.Fatalf("empty export accepted: %v, %d bytes", err, buf.Len())
+	}
+	w, _ = Wrap(&buf, Resolved{Algorithm: "gzip", Level: &level, Outer: true})
+	io.WriteString(w, strings.Repeat("dbraft-", 1000))
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := Unwrap(io.Discard, bytes.NewReader(buf.Bytes()[:buf.Len()-4])); err == nil {
+		t.Fatal("truncated archive accepted")
+	}
+	if err := Unwrap(io.Discard, strings.NewReader("plain data")); err == nil {
+		t.Fatal("plain archive accepted as gzip")
+	}
+	if NeedsUnwrap(nil) {
+		t.Fatal("archive without a compression record must stay unchanged")
 	}
 }
 func TestWrapRoundTripAndSniff(t *testing.T) {

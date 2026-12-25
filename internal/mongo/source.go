@@ -50,7 +50,7 @@ func (Source) Export(ctx context.Context, w io.Writer) (err error) {
 		return e
 	}
 	args := []string{"--config", p, "--archive"}
-	if resolved.Native {
+	if resolved.Native && !resolved.Outer {
 		args = append(args, "--gzip")
 	}
 	cmd := exec.CommandContext(ctx, "mongodump", args...)

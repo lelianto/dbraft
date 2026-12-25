@@ -125,4 +125,9 @@ for archive in "$live_restored_archive" "$worker_archive"; do
   fi
 done
 
+# A gzip backup must come back as a database that sqlite3 opens directly.
+live_gzip_roundtrip sqlite "gzip.sqlite"
+[[ "$(sqlite3 -batch -bail -noheader "$live_gzip_archive" <"$script_dir/sqlite-verify.sql")" == "$source_state" ]] \
+  || live_die "restored gzip SQLite data differs from the source fixture"
+
 live_print_summary "$provider_label"

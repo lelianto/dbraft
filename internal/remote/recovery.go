@@ -161,6 +161,35 @@ func (s decryptSource) Export(ctx context.Context, w io.Writer) error {
 	return nil
 }
 
+// recoverTo writes the archive in the format the engine's restore tool reads.
+// The compression record comes from the authenticated manifest.
+func recoverTo(ctx context.Context, m Manifest, identity, dest string) (backup.Result, error) {
+	var src backup.Source = decryptSource{m, identity}
+	if compression.NeedsUnwrap(m.Compression) {
+		src = unwrapSource{src}
+	}
+	return backup.Run(ctx, src, dest)
+}
+
+type unwrapSource struct{ source backup.Source }
+
+func (s unwrapSource) Export(ctx context.Context, w io.Writer) error {
+	reader, writer := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := s.source.Export(ctx, writer)
+		_ = writer.CloseWithError(err)
+		done <- err
+	}()
+	unwrapErr := compression.Unwrap(w, reader)
+	_ = reader.CloseWithError(unwrapErr)
+	sourceErr := <-done
+	if unwrapErr != nil {
+		return unwrapErr
+	}
+	return sourceErr
+}
+
 // RestoreArchive recovers a local dump without touching any database.
 func RestoreArchive(ctx context.Context, m Manifest, identity, dest string) (backup.Result, error) {
 	if identity == "" || dest == "" {
@@ -169,5 +198,5 @@ func RestoreArchive(ctx context.Context, m Manifest, identity, dest string) (bac
 	if err := Verify(ctx, m); err != nil {
 		return backup.Result{}, err
 	}
-	return backup.Run(ctx, decryptSource{m, identity}, dest)
+	return recoverTo(ctx, m, identity, dest)
 }

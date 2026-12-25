@@ -75,10 +75,10 @@ func postgresDump(file *os.File) (io.ReadCloser, error) {
 	return nativeDump(file, "database.dump", "PGDMP")
 }
 
-func nativeDump(file *os.File, name, magic string) (io.ReadCloser, error) {
+func nativeDump(file *os.File, name string, magics ...string) (io.ReadCloser, error) {
 	const invalid = "archive does not contain the expected native database dump"
 	raw := bufio.NewReader(file)
-	if prefix, err := raw.Peek(len(magic)); err == nil && string(prefix) == magic {
+	if hasMagic(raw, magics) {
 		return io.NopCloser(raw), nil
 	}
 	info, err := file.Stat()
@@ -107,7 +107,7 @@ func nativeDump(file *os.File, name, magic string) (io.ReadCloser, error) {
 		return nil, err
 	}
 	reader := bufio.NewReader(entry)
-	if prefix, err := reader.Peek(len(magic)); err != nil || string(prefix) != magic {
+	if !hasMagic(reader, magics) {
 		_ = entry.Close()
 		return nil, errors.New(invalid)
 	}
@@ -117,7 +117,19 @@ func nativeDump(file *os.File, name, magic string) (io.ReadCloser, error) {
 	}{reader, entry}, nil
 }
 
-type nativeArchive struct{ path, name, magic string }
+func hasMagic(r *bufio.Reader, magics []string) bool {
+	for _, magic := range magics {
+		if prefix, err := r.Peek(len(magic)); err == nil && string(prefix) == magic {
+			return true
+		}
+	}
+	return false
+}
+
+type nativeArchive struct {
+	path, name string
+	magics     []string
+}
 
 func (s nativeArchive) Export(ctx context.Context, out io.Writer) error {
 	f, err := os.Open(s.path)
@@ -125,7 +137,7 @@ func (s nativeArchive) Export(ctx context.Context, out io.Writer) error {
 		return err
 	}
 	defer f.Close()
-	dump, err := nativeDump(f, s.name, s.magic)
+	dump, err := nativeDump(f, s.name, s.magics...)
 	if err != nil {
 		return err
 	}
@@ -152,9 +164,10 @@ func recoverNativeArchive(ctx context.Context, id, manifest, identity, output, e
 		return backup.Result{}, err
 	}
 	defer os.RemoveAll(dir)
-	archive := nativeArchive{path: filepath.Join(dir, "archive"), name: "database.dump", magic: "PGDMP"}
+	archive := nativeArchive{path: filepath.Join(dir, "archive"), name: "database.dump", magics: []string{"PGDMP"}}
 	if engine == "mongo" {
-		archive.name, archive.magic = "database.archive.gz", "\x1f\x8b\x08"
+		// A gzip stream, or the mongodump archive magic number when compression is off.
+		archive.name, archive.magics = "database.archive.gz", []string{"\x1f\x8b\x08", "\x6d\xe2\x99\x81"}
 	}
 	if _, err := recoverArchive(ctx, id, manifest, identity, archive.path); err != nil {
 		return backup.Result{}, err

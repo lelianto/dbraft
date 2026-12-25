@@ -101,6 +101,18 @@ function databaseAddress(connection: ManagedConnection) {
   return JSON.stringify([url.hostname, url.port || defaultPort, databaseName(connection)]);
 }
 
+/** Backups made with compression turned off hold a plain archive, which mongorestore rejects with --gzip. */
+export async function isGzipFile(path: string) {
+  const file = await open(path);
+  try {
+    const header = Buffer.alloc(2);
+    const {bytesRead} = await file.read(header, 0, 2, 0);
+    return bytesRead === 2 && header[0] === 0x1f && header[1] === 0x8b;
+  } finally {
+    await file.close();
+  }
+}
+
 async function pipeFileToMysql(provider: "mysql" | "mariadb", args: string[], filePath: string, env: NodeJS.ProcessEnv, signal: AbortSignal) {
   const order = provider === "mariadb" ? ["mariadb", "mysql"] : ["mysql", "mariadb"];
   for (const bin of order) {
@@ -189,7 +201,7 @@ export async function restoreDatabase(connection: ManagedConnection, dir: string
       const path = await recoverArchive(connection, dir, body, signal, true);
       await checkEmpty();
       const from = databaseName(connection) + ".*";
-      await runTool("mongorestore", ["--config", configuration, "--archive=" + path, "--gzip", "--stopOnError", "--nsInclude", from,
+      await runTool("mongorestore", ["--config", configuration, "--archive=" + path, ...(await isGzipFile(path) ? ["--gzip"] : []), "--stopOnError", "--nsInclude", from,
         "--nsFrom", from, "--nsTo", targetName + ".*"], env, signal,
         "MongoDB restore failed. The isolated destination may contain partially restored data.");
     } else {

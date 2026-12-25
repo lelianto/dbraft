@@ -15,6 +15,9 @@ live_worker_pid=""
 live_worker_ephemeral=""
 live_worker_backup_path=""
 live_worker_backup_manifest=""
+live_gzip_archive=""
+live_gzip_path=""
+live_gzip_manifest=""
 
 live_die() {
   printf 'LIVE TEST FAILED: %s\n' "$*" >&2
@@ -116,9 +119,35 @@ live_cleanup() {
   if [[ -n "${live_worker_backup_manifest:-}" ]]; then
     rclone deletefile -- "$live_worker_backup_manifest" >/dev/null 2>&1
   fi
+  if [[ -n "${live_gzip_path:-}" ]]; then
+    rclone deletefile -- "$live_gzip_path" >/dev/null 2>&1
+  fi
+  if [[ -n "${live_gzip_manifest:-}" ]]; then
+    rclone deletefile -- "$live_gzip_manifest" >/dev/null 2>&1
+  fi
   if [[ -n "${live_dir:-}" && -d "$live_dir" ]]; then
     rm -rf "$live_dir"
   fi
+}
+
+# Backs up with an outer gzip stream and restores it by ID and by manifest. Both
+# recovered files must match and be ready for the engine's own restore tool.
+# Sets live_gzip_archive.
+live_gzip_roundtrip() {
+  local source="$1" archive_name="$2" backup_json manifest_file
+  backup_json="$("$DBRAFT_TEST_BIN" backup -source "$source" -compression-level 9)" || live_die "gzip backup failed"
+  live_gzip_path="$(jq -er .Path <<<"$backup_json")" || live_die "gzip backup returned no path"
+  live_gzip_manifest="$(jq -er .Manifest <<<"$backup_json")" || live_die "gzip backup returned no manifest"
+  manifest_file="$live_dir/gzip.age.json"
+  rclone copyto -- "$live_gzip_manifest" "$manifest_file" || live_die "cannot read the gzip manifest"
+  jq -e '.Compression == {algorithm: "gzip", level: 9, outer: true}' "$manifest_file" >/dev/null \
+    || live_die "gzip manifest does not record its compression"
+  live_gzip_archive="$live_dir/$archive_name"
+  "$DBRAFT_TEST_BIN" restore-archive -id "$(jq -er .ID <<<"$backup_json")" -identity "$DBRAFT_AGE_IDENTITY" \
+    -output "$live_gzip_archive" >/dev/null || live_die "gzip restore by ID failed"
+  "$DBRAFT_TEST_BIN" restore-archive -manifest "$manifest_file" -identity "$DBRAFT_AGE_IDENTITY" \
+    -output "$live_gzip_archive.manifest" >/dev/null || live_die "gzip restore by manifest failed"
+  cmp -- "$live_gzip_archive" "$live_gzip_archive.manifest" || live_die "gzip restores differ"
 }
 
 # Runs an encrypted backup, restores it by ID and by manifest, verifies that

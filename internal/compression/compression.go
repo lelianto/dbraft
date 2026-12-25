@@ -2,6 +2,7 @@ package compression
 
 import (
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -28,6 +29,10 @@ type Config struct {
 	Level    int
 	LevelSet bool
 }
+
+// Resolved describes the archive format. Native means the engine's own restore
+// tool reads the archive as is. Outer means DBRaft adds the gzip stream. An
+// outer stream that is not native must be removed before the engine can restore.
 type Resolved struct {
 	Algorithm string `json:"algorithm"`
 	Level     *int   `json:"level,omitempty"`
@@ -100,6 +105,11 @@ func (c Config) Resolve(engine string) Resolved {
 		if (e == "mongo" || e == "mongodb") && !c.LevelSet {
 			return Resolved{Algorithm: "gzip", Native: true}
 		}
+		if e == "mongo" || e == "mongodb" {
+			// mongodump --gzip has no level. It also compresses the whole archive
+			// stream, so mongorestore --gzip reads this archive the same way.
+			return Resolved{"gzip", lp(lvl), true, true}
+		}
 		return Resolved{"gzip", lp(lvl), false, true}
 	default:
 		if isPG(e) {
@@ -122,6 +132,44 @@ func ForEngine(e string) (Resolved, error) {
 type nopWC struct{ io.Writer }
 
 func (nopWC) Close() error { return nil }
+
+// gzipWriter rejects an empty export. Closing an unused gzip stream still writes
+// a header, which would hide the missing data from the empty backup checks.
+type gzipWriter struct {
+	*gzip.Writer
+	wrote bool
+}
+
+func (g *gzipWriter) Write(p []byte) (int, error) {
+	g.wrote = g.wrote || len(p) > 0
+	return g.Writer.Write(p)
+}
+
+func (g *gzipWriter) Close() error {
+	if !g.wrote {
+		return errors.New("database export was empty")
+	}
+	return g.Writer.Close()
+}
+
+// NeedsUnwrap reports whether a recovered archive must be decompressed before
+// the engine's restore tool can read it. A missing record means an older backup.
+func NeedsUnwrap(r *Resolved) bool { return r != nil && r.Outer && !r.Native }
+
+// Unwrap copies the decompressed stream and fails on corrupt or truncated data.
+func Unwrap(w io.Writer, r io.Reader) error {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return fmt.Errorf("read compressed archive: %w", err)
+	}
+	defer gz.Close()
+	// #nosec G110 -- the signed manifest authenticates this archive.
+	if _, err := io.Copy(w, gz); err != nil {
+		return fmt.Errorf("decompress archive: %w", err)
+	}
+	return nil
+}
+
 func Wrap(w io.Writer, r Resolved) (io.WriteCloser, error) {
 	if !r.Outer {
 		return nopWC{w}, nil
@@ -134,7 +182,7 @@ func Wrap(w io.Writer, r Resolved) (io.WriteCloser, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create gzip writer: %w", err)
 	}
-	return gz, nil
+	return &gzipWriter{Writer: gz}, nil
 }
 func IsGzipFile(path string) (bool, error) {
 	f, err := os.Open(path)
