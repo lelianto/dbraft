@@ -37,6 +37,7 @@ type DumpOptions struct {
 	NoOwner             bool
 	NoPrivileges        bool
 	IncludeDependencies bool
+	CompressionLevel    *int
 }
 
 // RestoreOptions configures native pg_restore execution into a clean target.
@@ -79,6 +80,12 @@ func BuildDumpArgs(opts DumpOptions) ([]string, error) {
 		mode = ModeFull
 	}
 	args := []string{"--format=custom", "--no-password"}
+	if opts.CompressionLevel != nil {
+		if *opts.CompressionLevel < 0 || *opts.CompressionLevel > 9 {
+			return nil, errors.New("compression level must be from 0 to 9")
+		}
+		args = append(args, fmt.Sprintf("--compress=%d", *opts.CompressionLevel))
+	}
 	switch mode {
 	case ModeFull, ModeProviderSpecific:
 		// Full custom archive includes schemas, tables, indexes, constraints,

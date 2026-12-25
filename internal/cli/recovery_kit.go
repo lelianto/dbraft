@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lelianto/dbraft/internal/compression"
 	"github.com/lelianto/dbraft/internal/config"
 	"github.com/lelianto/dbraft/internal/remote"
 )
@@ -126,7 +127,7 @@ func runRecoveryKit(args []string) error {
 	}
 	prettyManifest = append(prettyManifest, '\n')
 
-	readmeBytes := []byte(renderRecoveryKitReadme(meta))
+	readmeBytes := []byte(renderRecoveryKitReadme(meta, manifest.Compression))
 
 	var sums strings.Builder
 	for _, entry := range []struct {
@@ -202,7 +203,7 @@ func normalizeKitEngine(raw string) (string, error) {
 	}
 }
 
-func renderRecoveryKitReadme(meta recoveryKitMetadata) string {
+func renderRecoveryKitReadme(meta recoveryKitMetadata, comp *compression.Resolved) string {
 	var restoreStep string
 	recovered := "recovered.archive"
 	switch meta.Engine {
@@ -210,7 +211,11 @@ func renderRecoveryKitReadme(meta recoveryKitMetadata) string {
 		recovered = "recovered.dump"
 		restoreStep = "pg_restore --exit-on-error --single-transaction --no-owner --no-privileges -d \"$TARGET_DATABASE_URL\" recovered.dump"
 	case "mongo":
-		restoreStep = "mongorestore --uri=\"$TARGET_MONGO_URI\" --archive=recovered.archive --gzip"
+		restoreStep = "mongorestore --uri=\"$TARGET_MONGO_URI\" --archive=recovered.archive"
+		// Backups without a compression record predate the setting and use gzip.
+		if comp == nil || comp.Algorithm == "gzip" {
+			restoreStep += " --gzip"
+		}
 	case "mysql":
 		recovered = "recovered.sql"
 		restoreStep = "mysql --defaults-extra-file=target.cnf --local-infile=0 --binary-mode \"$TARGET_DATABASE\" < recovered.sql"
@@ -220,6 +225,12 @@ func renderRecoveryKitReadme(meta recoveryKitMetadata) string {
 	case "sqlite":
 		recovered = "recovered.sqlite"
 		restoreStep = "sqlite3 recovered.sqlite 'PRAGMA integrity_check;' && cp recovered.sqlite /path/to/target.sqlite"
+	}
+
+	// restore-archive removes an outer gzip stream itself. age alone does not.
+	decrypt := fmt.Sprintf("age --decrypt --identity /path/to/age-identity.txt --output %s \"%s.age\"", recovered, meta.BackupID)
+	if compression.NeedsUnwrap(comp) {
+		decrypt = fmt.Sprintf("set -o pipefail\nage --decrypt --identity /path/to/age-identity.txt \"%s.age\" | gzip -dc > %s", meta.BackupID, recovered)
 	}
 
 	return fmt.Sprintf(`# DBRaft Offline Recovery Kit
@@ -260,7 +271,7 @@ dbraft restore-archive -manifest manifest.age.json -identity /path/to/age-identi
 Or directly with `+"`age`"+` when DBRaft is unavailable:
 
 `+"```sh"+`
-age --decrypt --identity /path/to/age-identity.txt --output %s "%s.age"
+%s
 `+"```"+`
 
 ## 4. Restore into a separate empty database
@@ -274,6 +285,6 @@ Always restore into a fresh, empty target database first and verify rows before 
 		meta.BackupID, meta.Engine, meta.ArchivePath, meta.SHA256, meta.Bytes,
 		meta.ManifestVersion, meta.GeneratedAt, meta.DBRaftVersion,
 		meta.SHA256, meta.ArchivePath, meta.BackupID, meta.SHA256, meta.BackupID,
-		recovered, recovered, meta.BackupID, restoreStep,
+		recovered, decrypt, restoreStep,
 	)
 }

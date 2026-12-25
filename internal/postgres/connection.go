@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"github.com/lelianto/dbraft/internal/compression"
 	"io"
 	"os"
 	"os/exec"
@@ -25,12 +26,30 @@ func (c Connection) environment() ([]string, error) {
 	return connectionEnvWith(c.Database, func(key string) string { return os.Getenv(c.Prefix + key) })
 }
 
-func (c Connection) Export(ctx context.Context, out io.Writer) error {
+func (c Connection) Compression() (compression.Resolved, error) {
+	return compression.ForEngine("postgres")
+}
+
+func (c Connection) Export(ctx context.Context, out io.Writer) (err error) {
+	resolved, err := compression.ForEngine("postgres")
+	if err != nil {
+		return err
+	}
+	wrapped, err := compression.Wrap(out, resolved)
+	if err != nil {
+		return err
+	}
+	out = wrapped
+	defer func() {
+		if cerr := wrapped.Close(); err == nil {
+			err = cerr
+		}
+	}()
 	env, err := c.environment()
 	if err != nil {
 		return err
 	}
-	args, err := BuildDumpArgs(DumpOptions{})
+	args, err := BuildDumpArgs(DumpOptions{CompressionLevel: resolved.Level})
 	if err != nil {
 		return err
 	}

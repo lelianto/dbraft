@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lelianto/dbraft/internal/compression"
 	"io"
 	"os"
 	"os/exec"
@@ -27,12 +28,32 @@ func configFile() (string, error) {
 	}
 	return p, nil
 }
-func (Source) Export(ctx context.Context, w io.Writer) error {
+func (Source) Compression() (compression.Resolved, error) { return compression.ForEngine("mongo") }
+
+func (Source) Export(ctx context.Context, w io.Writer) (err error) {
+	resolved, err := compression.ForEngine("mongo")
+	if err != nil {
+		return err
+	}
+	wrapped, err := compression.Wrap(w, resolved)
+	if err != nil {
+		return err
+	}
+	w = wrapped
+	defer func() {
+		if cerr := wrapped.Close(); err == nil {
+			err = cerr
+		}
+	}()
 	p, e := configFile()
 	if e != nil {
 		return e
 	}
-	cmd := exec.CommandContext(ctx, "mongodump", "--config", p, "--archive", "--gzip")
+	args := []string{"--config", p, "--archive"}
+	if resolved.Native && !resolved.Outer {
+		args = append(args, "--gzip")
+	}
+	cmd := exec.CommandContext(ctx, "mongodump", args...)
 	cmd.Stdout = w
 	cmd.Stderr = io.Discard
 	if e = cmd.Run(); e != nil {
@@ -48,7 +69,16 @@ func ValidateArchive(ctx context.Context, path string) error {
 	if p == "" || path == "" {
 		return errors.New("disposable restore config and archive required")
 	}
-	cmd := exec.CommandContext(ctx, "mongorestore", "--config", p, "--archive="+path, "--gzip", "--dryRun")
+	gz, err := compression.IsGzipFile(path)
+	if err != nil {
+		return err
+	}
+	args := []string{"--config", p, "--archive=" + path}
+	if gz {
+		args = append(args, "--gzip")
+	}
+	args = append(args, "--dryRun")
+	cmd := exec.CommandContext(ctx, "mongorestore", args...)
 	cmd.Stderr = io.Discard
 	if e := cmd.Run(); e != nil {
 		return fmt.Errorf("archive validation failed: %w", e)

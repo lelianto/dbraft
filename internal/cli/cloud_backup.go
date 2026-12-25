@@ -59,9 +59,13 @@ func runBackup(args []string) error {
 	flags := flag.NewFlagSet("backup", flag.ContinueOnError)
 	source := flags.String("source", "", "database engine: postgres, supabase, mongo, sqlite, mysql, or mariadb")
 	timeout := flags.Duration("timeout", 30*time.Minute, "deadline for export, upload, and verification")
+	comp := registerCompressionFlags(flags)
 	metadata := flags.String("metadata", "", "include provider inventory in an encrypted ZIP: supabase, neon, or mongodb")
 	dumpOptions := registerDumpFlags(flags, true)
 	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if err := comp.apply(); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 || *timeout <= 0 {
@@ -116,11 +120,15 @@ func runCheckConfig(args []string) error {
 	flags := flag.NewFlagSet("check-config", flag.ContinueOnError)
 	source := flags.String("source", "", "database engine: postgres, supabase, mongo, sqlite, mysql, or mariadb")
 	timeout := flags.Duration("timeout", 10*time.Second, "deadline for configuration checks")
+	comp := registerCompressionFlags(flags)
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 || *timeout <= 0 {
 		return errors.New("check-config accepts flags only and requires a positive -timeout")
+	}
+	if err := comp.apply(); err != nil {
+		return err
 	}
 	if err := checkBackupTools(*source); err != nil {
 		return err

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lelianto/dbraft/internal/compression"
 	"io"
 	"os"
 	"os/exec"
@@ -22,6 +23,13 @@ import (
 type encryptedSource struct {
 	source    backup.Source
 	recipient string
+}
+
+func (s encryptedSource) Compression() (compression.Resolved, error) {
+	if r, ok := s.source.(backup.CompressionReporter); ok {
+		return r.Compression()
+	}
+	return compression.Resolved{Algorithm: "none"}, nil
 }
 
 func (s encryptedSource) Export(ctx context.Context, w io.Writer) error {
@@ -106,7 +114,7 @@ func RunWithUploadCheck(ctx context.Context, src backup.Source, recipient, desti
 		return backup.Result{}, fmt.Errorf("encrypted upload failed: %w", err)
 	}
 	result.Path = target
-	m := Manifest{Path: target, Bytes: result.Bytes, SHA256: result.SHA256}
+	m := Manifest{Compression: result.Compression, Path: target, Bytes: result.Bytes, SHA256: result.SHA256}
 	keys.prepare(&m)
 	workflow.Stage("verify")
 	if err := verifyBytes(ctx, m); err != nil {
