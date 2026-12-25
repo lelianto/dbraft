@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -96,4 +97,38 @@ func TestCalendarKeysetPaginationKeepsTimestampTies(t *testing.T) {
 	if err != nil || next.More || len(next.Items) != 3 || next.Items[0].ID <= last.ID {
 		t.Fatalf("second page: %+v, %v", next, err)
 	}
+}
+
+func TestScheduledSlotsOutsideRecordFormatAreRejected(t *testing.T) {
+	start := time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+	plan, err := scheduler.Parse("", "1h", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	w, err := New(strings.Repeat("x", 32), t.TempDir(), func(context.Context, string, func() error) error {
+		called = true
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.schedule.Store(&activeSchedule{plan, start})
+	slot := start.Add(time.Hour)
+
+	t.Run("calendar", func(t *testing.T) {
+		if _, err := w.calendarRuns(context.Background(), start, slot.Add(time.Hour), start, calendarCursor{}, nil); err == nil {
+			t.Fatal("calendar accepted a slot without a valid record name")
+		}
+	})
+
+	t.Run("scheduled backup", func(t *testing.T) {
+		w.RunScheduled(slot)
+		if called {
+			t.Fatal("backup ran without a valid reservation name")
+		}
+		if _, err := os.Lstat(filepath.Join(w.dir, "sched-"+slot.Format(slotLayout)+".json")); !os.IsNotExist(err) {
+			t.Fatalf("invalid reservation should not exist: %v", err)
+		}
+	})
 }

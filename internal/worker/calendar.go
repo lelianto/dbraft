@@ -5,8 +5,6 @@ import (
 	"context"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"time"
 
@@ -155,14 +153,15 @@ func (w *Worker) calendarRuns(ctx context.Context, from, to, now time.Time, afte
 			if len(items) > calendarPageSize && calendarOrder(event, items[calendarPageSize]) > 0 {
 				break
 			}
-			_, err := os.Lstat(filepath.Join(w.dir, id+".json"))
-			if os.IsNotExist(err) {
+			_, occupied, err := w.scheduledReservation(id)
+			if err != nil {
+				return calendarPage{}, err
+			}
+			if !occupied {
 				if at.Add(time.Minute).Before(now) {
 					event.Status = "missed"
 				}
 				add(event)
-			} else if err != nil {
-				return calendarPage{}, err
 			}
 		}
 	}
