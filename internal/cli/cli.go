@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/lelianto/dbraft/internal/backup"
+	"github.com/lelianto/dbraft/internal/compression"
 	"github.com/lelianto/dbraft/internal/config"
 	"github.com/lelianto/dbraft/internal/mongo"
 	"github.com/lelianto/dbraft/internal/mysql"
@@ -30,7 +31,23 @@ import (
 
 type input struct{ path string }
 
-func (s input) Export(ctx context.Context, w io.Writer) error {
+func (s input) Compression() (compression.Resolved, error) { return compression.ForEngine("files") }
+
+func (s input) Export(ctx context.Context, w io.Writer) (err error) {
+	resolved, err := compression.ForEngine("files")
+	if err != nil {
+		return err
+	}
+	wrapped, err := compression.Wrap(w, resolved)
+	if err != nil {
+		return err
+	}
+	w = wrapped
+	defer func() {
+		if cerr := wrapped.Close(); err == nil {
+			err = cerr
+		}
+	}()
 	f, err := os.Open(s.path)
 	if err != nil {
 		return err
@@ -111,7 +128,11 @@ func run() error {
 	in := fs.String("input", "", "existing local export")
 	out := fs.String("output", "", "new local backup file")
 	dumpOptions := registerDumpFlags(fs, isPostgresSource(mode))
+	comp := registerCompressionFlags(fs)
 	if err := fs.Parse(os.Args[2:]); err != nil {
+		return err
+	}
+	if err := comp.apply(); err != nil {
 		return err
 	}
 	if *out == "" || fs.NArg() != 0 || (mode == "import" && *in == "") || (mode != "import" && *in != "") {
@@ -176,7 +197,11 @@ func runRemote(mode string) error {
 	name := fs.String("name", "", "unique encrypted backup name ending in .age")
 	metadata := fs.String("metadata", "", "include provider inventory in an encrypted ZIP: supabase, neon, or mongodb")
 	dumpOptions := registerDumpFlags(fs, isPostgresSource(mode))
+	comp := registerCompressionFlags(fs)
 	if err := fs.Parse(os.Args[2:]); err != nil {
+		return err
+	}
+	if err := comp.apply(); err != nil {
 		return err
 	}
 	if *name == "" || fs.NArg() != 0 {

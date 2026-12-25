@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lelianto/dbraft/internal/compression"
 	"io"
 	"os"
 	"os/exec"
@@ -16,7 +17,26 @@ type Source struct {
 	DumpOptions DumpOptions
 }
 
-func (s Source) Export(ctx context.Context, w io.Writer) error {
+func (s Source) Compression() (compression.Resolved, error) { return compression.ForEngine("postgres") }
+
+func (s Source) Export(ctx context.Context, w io.Writer) (err error) {
+	resolved, err := compression.ForEngine("postgres")
+	if err != nil {
+		return err
+	}
+	wrapped, err := compression.Wrap(w, resolved)
+	if err != nil {
+		return err
+	}
+	w = wrapped
+	defer func() {
+		if cerr := wrapped.Close(); err == nil {
+			err = cerr
+		}
+	}()
+	if resolved.Level != nil {
+		s.DumpOptions.CompressionLevel = resolved.Level
+	}
 	args, err := BuildDumpArgs(s.DumpOptions)
 	if err != nil {
 		return err

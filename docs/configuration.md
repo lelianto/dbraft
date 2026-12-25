@@ -21,3 +21,19 @@ Existing `BACKUP_*` variables are accepted as aliases for their `DBRAFT_*` count
 Keep the original worker state directory, age identity, manifest key, and rclone remote name and folder when upgrading. Signed manifests reference the original archive path.
 
 The manifest HMAC key must be a regular file readable by the DBRaft process, with group and other permission bits disabled. Set mode `0400` or `0600` on the key file before upgrading. For a secret mounted read-only, configure the mode and ownership at the mount source. Keep the key contents to preserve access to existing signed manifests.
+
+## Compression
+
+Compression is configured consistently for every engine with `DBRAFT_COMPRESSION` (`default`, `none`, or `gzip`) and `DBRAFT_COMPRESSION_LEVEL` (`1`–`9`; setting a level implies `gzip`). Local engine commands, `remote-backup`, and `check-config` also accept `-compression` and `-compression-level`, which override the environment. Workers use the environment variables.
+
+| Engine | `default` (historical format) | `gzip` | `none` |
+| --- | --- | --- | --- |
+| PostgreSQL / Supabase / Neon | Compressed custom format (`pg_dump` default) | Native custom-format compression at the level (default `6`) via `--compress=<level>` | `--compress=0` |
+| MongoDB | Native `mongodump --gzip` | Native `--gzip` with no level; with a level, a gzip stream at that level around the archive | Plain archive (no `--gzip`) |
+| MySQL / MariaDB | Plain SQL | Gzip stream around the SQL (level default `6`) | Plain SQL |
+| SQLite | Database file copy | Gzip stream around the database file | Database file copy |
+| Files | Plain archive | Gzip stream around the archive | Plain archive |
+
+Invalid modes, levels outside `1`–`9`, and a level combined with `none` are rejected before a backup starts. Higher levels generally produce smaller archives at higher CPU cost; level `1` favors speed and level `9` favors size. Measure representative data with `go test ./internal/compression/ -bench . -benchmem` before changing production defaults.
+
+The effective compression (`algorithm`, `level`, and whether it is native or an outer gzip stream) is recorded in local backup JSON and in the signed remote manifest. Manifests written before this option existed have no compression field and verify exactly as before. For outer-gzip archives, decompress before using engine restore tools (for example `gzip -dc backup.sql.gz | mysql ...`, or `gzip -dc backup.db.gz > backup.db`); MongoDB validation/restore detects gzip archives automatically, so add `mongorestore --gzip` only when the manifest algorithm is `gzip`. PostgreSQL archives remain `pg_restore` custom-format archives at every setting.

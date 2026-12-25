@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/lelianto/dbraft/internal/backup"
+	"github.com/lelianto/dbraft/internal/compression"
 	"github.com/lelianto/dbraft/internal/storage"
 	"io"
 	"os"
@@ -17,13 +18,14 @@ import (
 )
 
 type Manifest struct {
-	Version    int
-	Signature  string
-	Path       string
-	Bytes      int64
-	SHA256     string
-	VerifiedAt time.Time
-	KeyID      string `json:",omitempty"`
+	Version     int
+	Signature   string
+	Path        string
+	Bytes       int64
+	SHA256      string
+	Compression *compression.Resolved `json:",omitempty"`
+	VerifiedAt  time.Time
+	KeyID       string `json:",omitempty"`
 }
 
 func Verify(ctx context.Context, m Manifest) error {
