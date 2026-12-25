@@ -20,7 +20,7 @@ type Settings = {
 
 const channelName = (channel: AlertChannel) => channel === "webhook" ? "Webhook" : nativeChannels[channel].label;
 
-export function ConnectionAlerts({database}: {database: string}) {
+export function ConnectionAlerts({database, scheduledAge}: {database: string; scheduledAge: boolean}) {
   const url = databaseURL("/api/connections/notifications", database);
   const [settings, setSettings] = useState<Settings>();
   const [picked, setPicked] = useState<AlertChannel>();
@@ -109,9 +109,9 @@ export function ConnectionAlerts({database}: {database: string}) {
       {channel === "webhook" && <label className="grid gap-1">Webhook bearer token (optional)
         <input className={field} name="bearer" type="password" autoComplete="off" disabled={busy}/>
       </label>}
-      <label className="grid gap-1">Maximum scheduled backup age in minutes (optional)
+      {scheduledAge && <label className="grid gap-1">Maximum scheduled backup age in minutes (optional)
         <input className={field} name="maxAge" type="number" min={1} max={525600} defaultValue={settings.maxAgeSeconds ? settings.maxAgeSeconds / 60 : ""} disabled={busy}/>
-      </label>
+      </label>}
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="grid gap-1">Storage quota warning % (optional)
           <input className={field} name="quotaWarningPercent" type="number" min={1} max={99} placeholder="80" defaultValue={settings.quotaWarningPercent ?? ""} disabled={busy}/>

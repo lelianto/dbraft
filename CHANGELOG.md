@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added Discord, Slack, and Telegram alerts to personal Google workspaces. Operators approve each service with `DBRAFT_ALERT_HOSTS`, and other webhook hosts stay unavailable in this mode.
+
 ## v0.5.0 (2026-12-25)
 
 - Security: MySQL and MariaDB restores now disable local file reads and client commands in dumps. Personal Google workspaces refuse MySQL and MariaDB connections, including saved ones.
