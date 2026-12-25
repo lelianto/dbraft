@@ -12,11 +12,13 @@
 - Added MySQL, MariaDB, and SQLite connections to the dashboard.
 - Fixed dashboard backups and exports for MySQL, MariaDB, and SQLite, including hosts that ship the MariaDB client.
 - Fixed restores into PostgreSQL 16 and older with newer client tools. The container image now ships PostgreSQL 18 client tools.
+- Added grandfather-father-son retention with daily, weekly, monthly, and yearly keep counts. The preview shows why each backup is kept.
 - Interrupted local exports no longer leave a partial plaintext dump, and integrity scans can run longer than five minutes.
 
 ### Monitoring and access
 
 - Added a backup health summary covering backup freshness, verified recovery, storage, and worker status.
+- Added Discord, Slack, and Telegram alerts with bounded retries and a record of the last delivery.
 - Added configurable storage quota alerts with deduplication and recovery notices.
 - Expanded redacted audit logging with filters, pagination, and JSON or CSV export.
 - Personal Google workspaces can keep accounts and audit events in PostgreSQL.

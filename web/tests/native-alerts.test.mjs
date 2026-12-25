@@ -1,0 +1,149 @@
+import assert from "node:assert/strict";
+import {once} from "node:events";
+import {readFile, readdir, rm, writeFile} from "node:fs/promises";
+import {createServer} from "node:http";
+import {join} from "node:path";
+import test from "node:test";
+import {openBrowser, startDashboard} from "./dashboard-harness.mjs";
+
+const secret = "d".repeat(68);
+const slackSecret = "x".repeat(24);
+const botToken = "123456789:" + "T".repeat(35);
+const channels = {
+  discord: {channel: "discord", webhook: "https://discord.com/api/webhooks/123456789012345678/" + secret},
+  slack: {channel: "slack", webhook: "https://hooks.slack.com/services/T0001/B0001/" + slackSecret},
+  telegram: {channel: "telegram", botToken, chatId: "-1001234567890"},
+};
+const hosts = {discord: "discord.com", slack: "hooks.slack.com", telegram: "api.telegram.org"};
+
+// Plays Discord, Slack and Telegram. mock-sendmq.mjs routes their hosts here.
+async function providers(t) {
+  const received = [];
+  const replies = [];
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    received.push({url: req.url, body: JSON.parse(body)});
+    const [status, data = "", headers = {}] = replies.shift() ?? [200, "ok"];
+    res.writeHead(status, headers).end(data);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  return {received, replies, origin: `http://127.0.0.1:${server.address().port}`};
+}
+
+test("Discord, Slack and Telegram deliver a real backup failure once and keep secrets private", {timeout: 120_000}, async t => {
+  const mock = await providers(t);
+  const dashboard = await startDashboard(t, {DBRAFT_ALERT_HOSTS: Object.values(hosts).join(","), TEST_SENDMQ_ORIGIN: mock.origin});
+  const {call} = dashboard;
+  const source = await dashboard.connect("Orders");
+  const url = "/api/connections/notifications?database=" + source.id;
+
+  const initial = await call(url, 200);
+  assert.deepEqual(initial.channels, ["discord", "slack", "telegram"]);
+  await call(url, 400, {action: "save", channel: "discord", webhook: channels.slack.webhook});
+  await call(url, 400, {action: "save", channel: "telegram", botToken: "nope", chatId: "1"});
+  await call(url, 400, {action: "save", channel: "pager", webhook: channels.slack.webhook});
+  await call(url, 409, {action: "test"});
+
+  // A real failure: the worker cannot read the missing source.
+  await call(`/api/backup?database=${source.id}&id=good-1`, 200, {}, "run");
+  const original = await readFile(source.file);
+  await rm(source.file);
+  await fetch(dashboard.origin + `/api/backup?database=${source.id}&id=nightly_fail`, {method: "POST", headers: {
+    Authorization: "Basic " + Buffer.from("admin:e2e-test-password-at-least-32-characters").toString("base64"),
+    Origin: dashboard.origin, "x-backup-action": "run"}}).then(r => assert.notEqual(r.status, 200));
+  await writeFile(source.file, original);
+
+  for (const [name, settings] of Object.entries(channels)) {
+    await t.test(name, async () => {
+      mock.received.length = 0;
+      const saved = await call(url, 200, {action: "save", ...settings, maxAgeSeconds: 3600});
+      assert.equal(saved.channel, name);
+      assert.equal(saved.host, hosts[name]);
+      assert.equal(saved.lastDelivery, undefined, "a new destination starts without delivery history");
+
+      // Rate limited once, then accepted.
+      mock.replies.push([429, '{"retry_after":0.01}', {"retry-after": "1"}], [200, "ok"]);
+      assert.deepEqual(await call(url, 200, {action: "test"}), {delivered: true});
+      assert.equal(mock.received.length, 2);
+      assert.ok(mock.received[0].url.startsWith("/" + hosts[name] + "/"));
+      let last = (await call(url, 200)).lastDelivery;
+      assert.deepEqual({...last, at: undefined}, {at: undefined, kind: "test", delivered: true, attempts: 2, status: 200});
+
+      // A rejected credential is not retried and explains itself.
+      mock.received.length = 0;
+      mock.replies.push([name === "telegram" ? 400 : 404, '{"ok":false,"description":"chat not found"}']);
+      const rejected = await call(url, 502, {action: "test"});
+      assert.match(rejected.error, name === "telegram" ? /chat/i : /credentials/i);
+      assert.equal(mock.received.length, 1);
+
+      // An outage leaves the incident undelivered, so the next check sends it.
+      mock.received.length = 0;
+      mock.replies.push([503], [503], [503]);
+      await call(url, 502, {action: "evaluate"});
+      assert.equal(mock.received.length, 3);
+      last = (await call(url, 200)).lastDelivery;
+      assert.equal(last.delivered, false);
+      assert.equal(last.status, 503);
+      mock.received.length = 0;
+      await call(url, 200, {action: "evaluate"});
+      await call(url, 200, {action: "evaluate"});
+      assert.equal(mock.received.length, 1, "one incident is delivered once");
+      const text = JSON.stringify(mock.received[0].body).replaceAll("\\\\", "");
+      for (const part of ["Backup failed", "Orders", "nightly_fail", dashboard.origin + "/dashboard"]) assert.ok(text.includes(part), part);
+
+      // Switching the destination back does not repeat an incident it already received.
+      await call(url, 200, {action: "save", ...settings});
+      await call(url, 200, {action: "evaluate"});
+      assert.equal(mock.received.length, 1);
+    });
+  }
+
+  await call(url, 200, {action: "disable"});
+  assert.equal((await call(url, 200)).configured, false);
+  const audit = await call("/api/manage?view=audit&action=notifications", 200);
+  const details = audit.items.map(item => `${item.action} ${item.outcome} ${item.detail}`);
+  for (const name of Object.keys(channels)) assert.ok(details.some(d => d.startsWith("notifications.save success") && d.includes(name)), name);
+  assert.ok(details.some(d => d.startsWith("notifications.test error")));
+  assert.ok(details.some(d => d.startsWith("notifications.disable success")));
+
+  // No secret appears in responses, logs, or files at rest.
+  const exposed = [JSON.stringify(audit), JSON.stringify(await call(url, 200)), dashboard.logs()];
+  for (const entry of await readdir(dashboard.state, {recursive: true, withFileTypes: true})) {
+    if (entry.isFile()) exposed.push((await readFile(join(entry.parentPath, entry.name))).toString("latin1"));
+  }
+  for (const value of [secret, slackSecret, botToken]) assert.equal(exposed.some(text => text.includes(value)), false);
+});
+
+test("a native channel needs its host approved", {timeout: 60_000}, async t => {
+  const dashboard = await startDashboard(t, {DBRAFT_ALERT_HOSTS: "notify.invalid,hooks.slack.com"});
+  const source = await dashboard.connect("Orders");
+  const url = "/api/connections/notifications?database=" + source.id;
+  assert.deepEqual((await dashboard.call(url, 200)).channels, ["webhook", "slack"]);
+  const refused = await dashboard.call(url, 400, {action: "save", ...channels.telegram});
+  assert.match(refused.error, /api\.telegram\.org/);
+  await dashboard.call(url, 200, {action: "save", ...channels.slack});
+});
+
+test("operators connect Telegram from the dashboard", {timeout: 90_000, skip: process.env.DBRAFT_BROWSER_TEST !== "1"}, async t => {
+  const mock = await providers(t);
+  const dashboard = await startDashboard(t, {DBRAFT_ALERT_HOSTS: Object.values(hosts).join(","), TEST_SENDMQ_ORIGIN: mock.origin});
+  await dashboard.connect("Orders");
+  const page = await openBrowser(t, dashboard.origin, "connections");
+  await page.getByRole("button", {name: "Manage Orders"}).click();
+  await page.getByRole("combobox", {name: "Send alerts to"}).click();
+  await page.getByRole("option", {name: "Telegram"}).click();
+  await page.getByLabel("Bot token").fill(botToken);
+  await page.getByLabel("Chat ID").fill("-1001234567890");
+  await page.getByRole("button", {name: "Save alerts"}).click();
+  await page.getByText("Telegram connected").waitFor();
+  assert.equal(await page.getByLabel("Bot token").inputValue(), "");
+  assert.match(await page.getByRole("combobox", {name: "Send alerts to"}).innerText(), /Telegram/, "saving keeps the selected channel");
+  await page.getByRole("button", {name: "Send test notification"}).click();
+  await page.getByText("Test notification delivered.").waitFor();
+  await page.getByText(/Last delivery succeeded/).waitFor();
+  assert.equal(mock.received[0].url, `/api.telegram.org/bot${botToken}/sendMessage`);
+  assert.equal(mock.received[0].body.chat_id, "-1001234567890");
+});

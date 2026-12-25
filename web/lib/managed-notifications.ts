@@ -1,23 +1,13 @@
 import {createHash} from "node:crypto";
 import {join} from "node:path";
+import {setTimeout as sleep} from "node:timers/promises";
+import {alertRequest, deliver, deliveryError, nativeChannels, nativeTarget, type AlertChannel, type AlertEvent, type AlertTarget, type DeliveryResult, type NativeChannel} from "./alert-channels";
+import {sanitize} from "./audit";
 import {dbraftEnv} from "./env";
 import {managedConnections, managedEnabled, type ManagedConnection} from "./managed-connections";
 import {managedWorkerOrigin} from "./managed-worker";
 import {RequestError} from "./request-error";
 import {store} from "./store";
-
-type Event = {
-  kind: string;
-  execution?: string;
-  since?: string;
-  usedPercent?: number;
-  thresholdPercent?: number;
-  warningPercent?: number;
-  criticalPercent?: number;
-  used?: number;
-  total?: number;
-  free?: number | null;
-};
 
 export const defaultQuotaWarningPercent = 80;
 export const defaultQuotaCriticalPercent = 95;
@@ -26,19 +16,49 @@ function allowedHosts() {
   return new Set((dbraftEnv("ALERT_HOSTS") || "").split(",").map(host => host.trim().toLowerCase()).filter(Boolean));
 }
 
+const isNative = (channel: unknown): channel is NativeChannel => typeof channel === "string" && Object.hasOwn(nativeChannels, channel);
+
+// Channels the operator can choose, given the hosts approved for this deployment.
+function availableChannels(): AlertChannel[] {
+  const hosts = allowedHosts();
+  const native = (Object.keys(nativeChannels) as NativeChannel[]).filter(channel => hosts.delete(nativeChannels[channel].host));
+  return hosts.size ? ["webhook", ...native] : native;
+}
+
+type Delivery = DeliveryResult & {at: string; kind: string};
+const deliveryKey = "notification-last-delivery";
+
 export function notificationSummary(connection: ManagedConnection) {
+  const last = connection.alerts && readSetting(connection, deliveryKey);
   return {
     enabled: allowedHosts().size > 0,
+    channels: availableChannels(),
     configured: !!connection.alerts,
+    channel: connection.alerts && (connection.alerts.channel ?? "webhook"),
     host: connection.alerts && new URL(connection.alerts.webhook).hostname,
     maxAgeSeconds: connection.alerts?.maxAgeSeconds,
     quotaWarningPercent: connection.alerts?.quotaWarningPercent,
     quotaCriticalPercent: connection.alerts?.quotaCriticalPercent,
+    lastDelivery: last ? JSON.parse(last) as Delivery : undefined,
   };
 }
 
-export function alertDestination(input: Record<string, unknown>): NonNullable<ManagedConnection["alerts"]> {
-  const {webhook, bearer, maxAgeSeconds, quotaWarningPercent, quotaCriticalPercent} = input;
+export function clearDeliveryRecord(connection: ManagedConnection) {
+  writeSetting(connection, deliveryKey, null);
+}
+
+function alertTarget(input: Record<string, unknown>): AlertTarget {
+  const {channel = "webhook", webhook, bearer} = input;
+  if (isNative(channel)) {
+    const {label, host} = nativeChannels[channel];
+    if (!allowedHosts().has(host)) throw new RequestError(400, `Add ${host} to DBRAFT_ALERT_HOSTS to use ${label}.`);
+    try {
+      return nativeTarget(channel, input);
+    } catch (error) {
+      throw new RequestError(400, (error as Error).message);
+    }
+  }
+  if (channel !== "webhook") throw new RequestError(400, "Choose a supported notification channel.");
   let url: URL;
   try {
     if (typeof webhook !== "string" || webhook.length > 2048) throw Error();
@@ -50,6 +70,12 @@ export function alertDestination(input: Record<string, unknown>): NonNullable<Ma
   if (bearer !== undefined && bearer !== "" && (typeof bearer !== "string" || !/^[\x21-\x7e]{1,512}$/.test(bearer))) {
     throw new RequestError(400, "The optional webhook bearer token is invalid.");
   }
+  return {webhook: url.href, bearer: typeof bearer === "string" && bearer ? bearer : undefined};
+}
+
+export function alertDestination(input: Record<string, unknown>): NonNullable<ManagedConnection["alerts"]> {
+  const {maxAgeSeconds, quotaWarningPercent, quotaCriticalPercent} = input;
+  const target = alertTarget(input);
   if (maxAgeSeconds !== undefined && (typeof maxAgeSeconds !== "number" || !Number.isSafeInteger(maxAgeSeconds) ||
       maxAgeSeconds < 60 || maxAgeSeconds > 365 * 86400)) {
     throw new RequestError(400, "Set a backup age between 60 seconds and one year.");
@@ -68,25 +94,33 @@ export function alertDestination(input: Record<string, unknown>): NonNullable<Ma
     throw new RequestError(400, "Quota warning threshold must be lower than the critical threshold.");
   }
   return {
-    webhook: url.href,
-    bearer: typeof bearer === "string" && bearer ? bearer : undefined,
+    ...target,
     maxAgeSeconds,
     quotaWarningPercent,
     quotaCriticalPercent,
   };
 }
 
-export async function sendNotification(connection: ManagedConnection, event: Event, key: string) {
-  if (!connection.alerts) throw new RequestError(409, "Save a webhook before sending a notification.");
-  const {webhook, bearer} = alertDestination(connection.alerts);
-  const response = await fetch(webhook, {method: "POST", redirect: "error", signal: AbortSignal.timeout(8_000),
-    headers: {"Content-Type": "application/json", "Idempotency-Key": key, ...(bearer ? {Authorization: "Bearer " + bearer} : {})},
-    body: JSON.stringify({database: connection.id, name: connection.name, ...event})});
-  await response.body?.cancel();
-  if (!response.ok) throw new RequestError(502, "The webhook rejected the notification.");
+export async function sendNotification(connection: ManagedConnection, event: AlertEvent, key: string) {
+  if (!connection.alerts) throw new RequestError(409, "Save a notification destination before sending a notification.");
+  const target = alertDestination(connection.alerts);
+  const origin = dbraftEnv("DASHBOARD_ORIGIN", "DASHBOARD_ORIGIN");
+  const request = alertRequest(target, {id: connection.id, name: target.channel ? sanitize(connection.name, 200) : connection.name,
+    dashboard: origin && origin + "/dashboard", event}, key);
+  const result = await deliver(request, {fetch, sleep});
+  try {
+    const delivery: Delivery = {at: new Date().toISOString(), kind: event.kind, ...result};
+    writeSetting(connection, deliveryKey, JSON.stringify(delivery));
+  } catch {
+    // A delivered alert must not be repeated because its record could not be saved.
+  }
+  if (!result.delivered) throw new RequestError(502, deliveryError(target.channel ?? "webhook", result.status));
 }
 
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+// Identifies where incidents were sent. Telegram chats share one bot URL.
+const destination = ({alerts}: ManagedConnection) => alerts?.chatId ? alerts.webhook + "#" + alerts.chatId : alerts?.webhook;
 
 function readSetting(connection: ManagedConnection, key: string): string | null {
   const root = dbraftEnv("MANAGEMENT_STATE_DIR");
@@ -125,8 +159,8 @@ function writeIncident(connection: ManagedConnection, key: string, op: "has" | "
   }
 }
 
-async function report(connection: ManagedConnection, event: Event) {
-  const key = "notification-" + digest([connection.alerts?.webhook, event]);
+async function report(connection: ManagedConnection, event: AlertEvent) {
+  const key = "notification-" + digest([destination(connection), event]);
   if (writeIncident(connection, key, "has")) return;
   await sendNotification(connection, event, key);
   writeIncident(connection, key, "put");
@@ -145,12 +179,12 @@ export async function evaluateQuotaNotification(
   const warningPercent = connection.alerts?.quotaWarningPercent ?? defaultQuotaWarningPercent;
   const criticalPercent = connection.alerts?.quotaCriticalPercent ?? defaultQuotaCriticalPercent;
   const usedPercent = Math.min(100, Math.max(0, Math.round((used / total) * 100)));
-  const stateKey = "quota-alert-state-" + digest(connection.alerts?.webhook ?? "");
+  const stateKey = "quota-alert-state-" + digest(destination(connection) ?? "");
   const previousState = readSetting(connection, stateKey);
 
   if (usedPercent >= criticalPercent) {
     if (previousState !== "critical") {
-      const key = "quota-critical-" + digest([connection.alerts?.webhook, criticalPercent, previousState ?? "ok"]);
+      const key = "quota-critical-" + digest([destination(connection), criticalPercent, previousState ?? "ok"]);
       await sendNotification(connection, {
         kind: "quota-critical",
         usedPercent,
@@ -167,7 +201,7 @@ export async function evaluateQuotaNotification(
 
   if (usedPercent >= warningPercent) {
     if (previousState !== "warning" && previousState !== "critical") {
-      const key = "quota-warning-" + digest([connection.alerts?.webhook, warningPercent, previousState ?? "ok"]);
+      const key = "quota-warning-" + digest([destination(connection), warningPercent, previousState ?? "ok"]);
       await sendNotification(connection, {
         kind: "quota-warning",
         usedPercent,
@@ -186,7 +220,7 @@ export async function evaluateQuotaNotification(
   }
 
   if (previousState === "warning" || previousState === "critical") {
-    const key = "quota-recovered-" + digest([connection.alerts?.webhook, previousState, usedPercent]);
+    const key = "quota-recovered-" + digest([destination(connection), previousState, usedPercent]);
     await sendNotification(connection, {
       kind: "quota-recovered",
       usedPercent,
@@ -215,7 +249,7 @@ export async function monitorConnectionNotifications(connection: ManagedConnecti
     await report(connection, availability);
     return {workerAvailable: false, quota: {status: "unavailable" as const, usedPercent: null, notified: null}};
   }
-  writeIncident(connection, "notification-" + digest([connection.alerts?.webhook, availability]), "clear");
+  writeIncident(connection, "notification-" + digest([destination(connection), availability]), "clear");
   const {items} = await alertResponse.json();
   for (const item of items as Array<{id: string; kind: string; since: string}>) {
     await report(connection, {kind: item.kind, execution: item.id, since: item.since});
@@ -231,7 +265,7 @@ export async function monitorConnectionNotifications(connection: ManagedConnecti
     if (result.status === "missing" || result.status === "stale") {
       await report(connection, {kind: result.status, execution: result.id});
     } else if (response.ok && result.status === "fresh") {
-      writeIncident(connection, "notification-" + digest([connection.alerts?.webhook, {kind: "missing"}]), "clear");
+      writeIncident(connection, "notification-" + digest([destination(connection), {kind: "missing"}]), "clear");
     }
   }
   return {workerAvailable: true, quota};

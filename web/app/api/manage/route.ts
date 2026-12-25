@@ -4,7 +4,7 @@ import {dbraftEnv} from "../../../lib/env";
 import {NextRequest, NextResponse} from "next/server";
 import {databaseFor, databases, RequestError} from "../../../lib/databases";
 import {checkOrigin, failure, json, readBody, workerManagement} from "../../../lib/management-http";
-import {history, maxHistoryPage, policy, savePolicy} from "../../../lib/management-state";
+import {history, maxHistoryPage, policy, policyQuery, savePolicy} from "../../../lib/management-state";
 import {exportAuditCSV, queryAuditEventsAsync, recordAudit, type AuditOutcome} from "../../../lib/audit";
 import {workspaceHealthSummary} from "../../../lib/health-summary";
 import {legacyStorageUsage, storageUsage} from "../../../lib/storage-usage";
@@ -120,25 +120,31 @@ async function postWorkspace(req: NextRequest) {
     const db = databaseFor(req.nextUrl.searchParams.get("database"));
     const body = await readBody(req);
     if (body.action === "retention-policy") {
-      savePolicy(db, body.days, body.minKeep);
-      recordAudit("retention.policy", db.id, `days=${body.days} minKeep=${body.minKeep}`);
+      const {days, minKeep, gfs} = savePolicy(db, body.days, body.minKeep, body.gfs);
+      const tiers = gfs ? `${gfs.daily}d/${gfs.weekly}w/${gfs.monthly}m/${gfs.yearly}y ${gfs.timezone}` : "off";
+      recordAudit("retention.policy", db.id, `days=${days} minKeep=${minKeep} gfs=${tiers}`);
       return json({saved: true, automaticDeletion: false});
     }
     if (body.action === "retention-dry-run") {
-      const {days, minKeep} = policy(db);
-      const response = await workerManagement(db, `retention?days=${days}&minKeep=${minKeep}`, "POST");
+      const saved = policy(db);
+      const response = await workerManagement(db, "retention?" + policyQuery(saved), "POST");
       if (!response.ok) throw Error("Dry run unavailable");
-      return json(await response.json());
+      const preview = await response.json();
+      if (saved.gfs && preview.gfs !== true) throw new RequestError(409, "This worker does not support retention tiers. Update the worker to the dashboard version.");
+      return json(preview);
     }
     if (body.action === "retention-delete") {
       if (body.confirm !== "DELETE" || !Array.isArray(body.ids) || body.ids.length < 1 || body.ids.length > 100 ||
           body.ids.some(id => typeof id !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(id))) {
         throw new RequestError(400, "Select the backup IDs and type DELETE to confirm.");
       }
-      const {days, minKeep} = policy(db);
-      const response = await workerManagement(db, `retention/delete?days=${days}&minKeep=${minKeep}`, "POST", {ids: body.ids, confirm: body.confirm});
+      const saved = policy(db);
+      const response = await workerManagement(db, "retention/delete?" + policyQuery(saved), "POST",
+        {ids: body.ids, confirm: body.confirm, ...(saved.gfs && {gfs: true})});
       const result = await response.json();
       if (response.ok) recordAudit("retention.delete", db.id, `count=${body.ids.length}`);
+      else recordAudit("retention.delete", db.id, Array.isArray(result.deleted)
+        ? `count=${result.deleted.length} of ${body.ids.length} unresolved=${result.unresolved}` : "refused", "error");
       return json(result, response.status);
     }
     if (body.action === "integrity-scan") {
