@@ -8,6 +8,7 @@ import {managedConnections, managedEnabled, type ManagedConnection} from "./mana
 import {managedWorkerOrigin} from "./managed-worker";
 import {RequestError} from "./request-error";
 import {store} from "./store";
+import {forEachWorkspace} from "./workspace-context";
 
 export const defaultQuotaWarningPercent = 80;
 export const defaultQuotaCriticalPercent = 95;
@@ -280,9 +281,11 @@ export function startManagedNotifications() {
     if (running) return;
     running = true;
     try {
-      for (const connection of managedConnections()) {
-        if (connection.alerts && connection.storage) await monitorConnectionNotifications(connection).catch(() => {});
-      }
+      await forEachWorkspace(async () => {
+        for (const connection of managedConnections()) {
+          if (connection.alerts && connection.storage) await monitorConnectionNotifications(connection).catch(() => {});
+        }
+      });
     } catch {
       // The next polling interval rechecks the server's connection registry.
     } finally {
