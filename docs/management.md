@@ -51,7 +51,7 @@ Omit `gfs` to leave saved tiers unchanged. Send `"gfs": null` to remove them. De
 
 ## Alert channels
 
-Save a destination with `{"action":"save","channel":"<channel>"}` and the fields below. Every host must be listed in `DBRAFT_ALERT_HOSTS`.
+Save a destination with `{"action":"save","channel":"<channel>"}` and the fields below. Every host must be listed in `DBRAFT_ALERT_HOSTS`. Personal Google workspaces offer only Discord, Slack, and Telegram, and ignore other hosts in that list.
 
 | `channel` | Fields | Host to approve |
 | --- | --- | --- |

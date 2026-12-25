@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import {once} from "node:events";
-import {readFile, readdir, rm, writeFile} from "node:fs/promises";
+import {mkdtemp, readFile, readdir, rm, writeFile} from "node:fs/promises";
 import {createServer} from "node:http";
+import {tmpdir} from "node:os";
 import {join} from "node:path";
+import {setTimeout as delay} from "node:timers/promises";
+import {pathToFileURL} from "node:url";
 import test from "node:test";
+import {exportJWK, generateKeyPair, SignJWT} from "jose";
 import {openBrowser, startDashboard} from "./dashboard-harness.mjs";
 
 const secret = "d".repeat(68);
@@ -125,6 +129,74 @@ test("a native channel needs its host approved", {timeout: 60_000}, async t => {
   const refused = await dashboard.call(url, 400, {action: "save", ...channels.telegram});
   assert.match(refused.error, /api\.telegram\.org/);
   await dashboard.call(url, 200, {action: "save", ...channels.slack});
+});
+
+test("Google workspaces send alerts automatically without crossing accounts", {timeout: 90_000}, async t => {
+  const mock = await providers(t);
+  const tools = await mkdtemp(join(tmpdir(), "dbraft-workspace-alerts-"));
+  t.after(() => rm(tools, {recursive: true, force: true}));
+  // Storage and connection checks pass, and every dump fails, so the real worker records a failed backup.
+  for (const [name, code] of [["psql", 0], ["rclone", 0], ["pg_dump", 1]]) await writeFile(join(tools, name), `#!/bin/sh\nexit ${code}\n`, {mode: 0o700});
+  const key = await generateKeyPair("RS256");
+  const jwk = {...await exportJWK(key.publicKey), kid: "test-key", alg: "RS256"};
+  // Substitutes Google's key response and shortens the one-minute monitoring interval in the test server only.
+  const preload = join(tools, "preload.mjs");
+  await writeFile(preload, `const realFetch = globalThis.fetch, realInterval = globalThis.setInterval;
+globalThis.fetch = (url, options) => String(url) === "https://www.googleapis.com/oauth2/v3/certs"
+  ? Promise.resolve(Response.json(${JSON.stringify({keys: [jwk]})})) : realFetch(url, options);
+globalThis.setInterval = (run, ms, ...args) => realInterval(run, ms === 60_000 ? 400 : ms, ...args);`);
+  const audience = "workspace-test-client";
+  const dashboard = await startDashboard(t, {
+    NODE_OPTIONS: [preload, join(import.meta.dirname, "mock-sendmq.mjs")].map(file => "--import=" + pathToFileURL(file).href).join(" "),
+    PATH: tools + ":" + process.env.PATH, TEST_SENDMQ_ORIGIN: mock.origin,
+    DBRAFT_GOOGLE_WORKSPACES: "1", DBRAFT_GOOGLE_LOGIN_CLIENT_ID: audience,
+    DBRAFT_ALERT_HOSTS: [...Object.values(hosts), "notify.invalid"].join(","),
+  });
+  const signIn = async subject => {
+    const token = await new SignJWT({email: subject + "@example.test", email_verified: true}).setProtectedHeader({alg: "RS256", kid: "test-key"})
+      .setIssuer("https://accounts.google.com").setAudience(audience).setSubject(subject).setIssuedAt().setExpirationTime("10m").sign(key.privateKey);
+    return async (path, status, body, action = "manage") => {
+      const response = await fetch(dashboard.origin + path, {method: body ? "POST" : "GET", body: body && JSON.stringify(body),
+        headers: {Authorization: "Bearer " + token, ...(body && {Origin: dashboard.origin, "x-backup-action": action, "Content-Type": "application/json"})}});
+      const text = await response.text();
+      if (status) assert.equal(response.status, status, `${path}: ${text}`);
+      return JSON.parse(text);
+    };
+  };
+  const connect = async (call, name, settings) => {
+    const {connection} = await call("/api/connections", 201, {action: "create", provider: "postgres", name, connectionURL: "postgresql://synthetic:fixture@8.8.8.8/demo"});
+    const url = "/api/connections/notifications?database=" + connection.id;
+    assert.deepEqual((await call(url, 200)).channels, ["discord", "slack", "telegram"]);
+    await call(url, 400, {action: "save", webhook: "https://notify.invalid/dbraft"});
+    const storage = "/api/connections/storage?database=" + connection.id;
+    const {recipient} = await call(storage, 200, {action: "generate-identity"});
+    await call(storage.replace("?", "/s3?"), 200, {bucket: "test-bucket", folder: "backups", region: "us-east-1", accessKey: "test", secretKey: "test", recipient});
+    await call(url, 200, {action: "save", ...settings});
+    return {id: connection.id, url};
+  };
+  const alice = await signIn("alice"), bob = await signIn("bob");
+  assert.equal((await alice("/api/connections", 200)).capabilities.alerts, true);
+  const orders = await connect(alice, "Alice orders", channels.telegram);
+  const billing = await connect(bob, "Bob billing", channels.discord);
+  await bob(orders.url, 404);
+  await bob(orders.url, 404, {action: "test"});
+  await alice(orders.url, 200, {action: "test"});
+  assert.equal(mock.received.length, 1);
+
+  // Neither account asks for an evaluation: the background monitor has to find both failures.
+  mock.received.length = 0;
+  await alice(`/api/backup?database=${orders.id}&id=alice_fail`, undefined, {}, "run");
+  await bob(`/api/backup?database=${billing.id}&id=bob_fail`, undefined, {}, "run");
+  for (let i = 0; i < 100 && mock.received.length < 2; i++) await delay(100);
+  await delay(1500);
+  assert.equal(mock.received.length, 2, "each failure is delivered once: " + JSON.stringify(mock.received));
+  const telegram = mock.received.find(item => item.url.startsWith("/api.telegram.org/"));
+  const discord = mock.received.find(item => item.url.startsWith("/discord.com/"));
+  for (const [message, own, other] of [[telegram, "alice_fail", "bob"], [discord, "bob_fail", "alice"]]) {
+    const text = JSON.stringify(message.body).replaceAll("\\\\", "");
+    assert.ok(text.includes("Backup failed") && text.includes(own), text);
+    assert.equal(text.toLowerCase().includes(other), false);
+  }
 });
 
 test("operators connect Telegram from the dashboard", {timeout: 90_000, skip: process.env.DBRAFT_BROWSER_TEST !== "1"}, async t => {
