@@ -191,7 +191,8 @@ export function Connections({database, onConnect}: {database: string; onConnect:
       <ConnectionSetup connection={managed} showSendMQ={!inventory.capabilities?.googleWorkspaces || inventory.capabilities.sendmq}
         onUpdate={connection => {update(connection); onConnect(connection.id);}}/>
       <ConnectionTools connection={managed} connections={inventory.connections}/>
-      {(!inventory.capabilities?.googleWorkspaces || inventory.capabilities.alerts) && <ConnectionAlerts database={managed.id}/>}
+      {(!inventory.capabilities?.googleWorkspaces || inventory.capabilities.alerts) && <ConnectionAlerts database={managed.id}
+        scheduledAge={!inventory.capabilities?.googleWorkspaces || inventory.capabilities.sendmq}/>}
     </section>}
     <Modal open={!!deleteTarget} onOpenChange={open => {if (!open) {setDeleteTarget(undefined); setDeleteConfirm("");}}}
       title={deleteTarget ? `Delete ${deleteTarget.name}` : "Delete connection"}

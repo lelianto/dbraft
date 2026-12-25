@@ -42,6 +42,18 @@ test("public landing leaves the dashboard and connection data protected", {timeo
   for (const logo of ["/brand/dbraft-logo.svg", "/brand/dbraft-logo-dark.svg"]) {
     assert.equal((await fetch(origin + logo)).status, 200, logo);
   }
+  const changelog = await (await fetch(origin + "/changelog")).text();
+  for (const page of [html, changelog]) {
+    assert.match(page, /<meta property="og:title" content="[^"]+"/);
+    assert.match(page, /<meta property="og:description" content="[^"]+"/);
+    assert.match(page, /<meta property="og:image" content="https:\/\/dbraft\.com\/brand\/dbraft-preview\.png"/);
+    assert.match(page, /<meta name="twitter:card" content="summary_large_image"/);
+  }
+  const preview = await fetch(origin + "/brand/dbraft-preview.png");
+  assert.equal(preview.status, 200);
+  assert.equal(preview.headers.get("content-type"), "image/png");
+  const png = Buffer.from(await preview.arrayBuffer());
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
   const logos = [...html.matchAll(/src="(\/brand\/databases\/[^"]+)"/g)].map(match => match[1]);
   assert.equal(new Set(logos).size, 7);
   for (const logo of new Set(logos)) {
