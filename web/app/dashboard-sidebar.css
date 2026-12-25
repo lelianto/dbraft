@@ -60,26 +60,55 @@
 }
 .dashboard-nav a[aria-current="page"] svg { color: var(--raft-accent); }
 
+.dashboard-menu { display: contents; }
+.icon-button.menu-toggle, .menu-settings { display: none; }
+
+/* On small screens the sidebar becomes a sticky header, like the landing page, with its links in a menu. */
 @media (max-width: 760px) {
-  .dashboard-sidebar { position: relative; height: auto; overflow: visible; padding: 10px 16px 6px; }
-  .brand-link { margin: 0 0 6px; }
-  :root[data-sidebar="collapsed"] .brand-link { margin-bottom: 0; }
-  :root[data-sidebar="collapsed"] .dashboard-nav { display: none; }
-  .brand-link img { width: 112px; height: auto; }
-  .sidebar-changelog { position: absolute; top: 5px; right: 8px; min-height: 44px; margin: 0; }
-  /* One swipeable row keeps the page content above the fold. */
-  .dashboard-nav {
+  :root { scroll-padding-top: 68px; }
+  :root:has(.dashboard-shell[data-menu-open="true"]) { overflow: hidden; }
+  .dashboard-sidebar {
+    z-index: 30;
     flex-direction: row;
-    gap: 4px;
-    margin-inline: -16px;
-    padding: 3px 16px 8px;
-    overflow-x: auto;
-    scroll-padding-inline: 48px;
-    scrollbar-width: none;
+    align-items: center;
+    justify-content: space-between;
+    height: 64px;
+    overflow: visible;
+    padding: 0 8px 0 16px;
+    background: transparent;
   }
-  .dashboard-nav::-webkit-scrollbar { display: none; }
-  .dashboard-nav-group { display: contents; }
-  .dashboard-nav-label { display: none; }
-  .dashboard-nav a { flex: none; min-height: 44px; gap: 8px; }
-  .dashboard-nav a:focus-visible { outline-offset: -2px; }
+  .dashboard-sidebar[data-scrolled="true"] {
+    background: color-mix(in srgb, var(--raft-background) 92%, transparent);
+    backdrop-filter: blur(14px);
+    box-shadow: var(--raft-shadow);
+  }
+  [data-menu-open="true"] .dashboard-sidebar { background: var(--raft-background); backdrop-filter: none; box-shadow: none; }
+  .brand-link { align-self: center; margin: 0; }
+  .brand-link img { width: 112px; height: auto; }
+  .icon-button.menu-toggle { display: grid; color: var(--raft-text); }
+  .dashboard-menu {
+    position: absolute;
+    top: 100%;
+    inset-inline: 0;
+    display: none;
+    flex-direction: column;
+    gap: 14px;
+    max-height: calc(100dvh - 64px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 4px 12px 20px;
+    border-radius: 0 0 28px 28px;
+    background: var(--raft-background);
+    box-shadow: 0 24px 40px rgb(0 0 0 / 12%);
+  }
+  [data-menu-open="true"] .dashboard-menu { display: flex; }
+  .dashboard-nav { gap: 14px; }
+  .dashboard-nav a, .sidebar-changelog { min-height: 46px; font-size: 1rem; }
+  .dashboard-nav a[aria-current="page"] { background: var(--raft-stage); box-shadow: none; }
+  .sidebar-changelog { margin: 0; }
+  .menu-settings { display: grid; gap: 10px; padding: 16px 4px 0; border-top: 1px solid var(--raft-line); }
+  .menu-settings .picker-value { margin-right: auto; }
+  /* Keep notifications off the menu button. */
+  [data-sonner-toaster][data-y-position="top"] { top: 72px !important; }
+  .menu-backdrop { position: fixed; inset: 0; z-index: 25; background: rgb(16 37 43 / 42%); }
 }

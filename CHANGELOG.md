@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.5.0 (2026-12-25)
 
 - Security: MySQL and MariaDB restores now disable local file reads and client commands in dumps. Personal Google workspaces refuse MySQL and MariaDB connections, including saved ones.
 
@@ -10,9 +10,10 @@
 - Added an offline Recovery Kit download and time-limited, single-use links for encrypted archives and manifests.
 - Added manifest key inspection, verification, and safe retirement, plus key and age recipient rotation from the dashboard.
 - Added MySQL, MariaDB, and SQLite connections to the dashboard.
+- Added connection deletion, storage detach, migration checks, and infrastructure policy export to the dashboard.
 - Fixed dashboard backups and exports for MySQL, MariaDB, and SQLite, including hosts that ship the MariaDB client.
 - Fixed restores into PostgreSQL 16 and older with newer client tools. The container image now ships PostgreSQL 18 client tools.
-- Added grandfather-father-son retention with daily, weekly, monthly, and yearly keep counts. The preview shows why each backup is kept.
+- Added grandfather-father-son retention with daily, weekly, monthly, and yearly keep counts. The preview shows why each backup is kept. Update the worker and dashboard together, because older workers refuse tiered retention.
 - Interrupted local exports no longer leave a partial plaintext dump, and integrity scans can run longer than five minutes.
 
 ### Monitoring and access
@@ -33,7 +34,7 @@
 - Added this public changelog page, linked from the landing page and dashboard.
 - Refreshed the dashboard and public page with a white canvas, Mona Sans, pill buttons, and a highlighted panel for backup health and setup steps.
 - Grouped dashboard navigation into Protect and Restore, moved the setup guide to the top of Connections, and added database logos to the connection catalog.
-- Replaced the three-row mobile navigation with one swipeable row and shortened the mobile connection catalog.
+- Moved the mobile dashboard navigation into a menu behind a sticky header, and shortened the mobile connection catalog.
 
 ## v0.4.0 (2026-12-17)
 

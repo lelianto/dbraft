@@ -80,6 +80,7 @@ for (const [mode, env, landing] of [
     const context = await browser.newContext({viewport: {width: 360, height: 800}, httpCredentials: {username: "admin", password}});
     const page = await context.newPage();
     await page.goto(origin + "/dashboard");
+    await page.getByRole("button", {name: "Open menu"}).click();
     const link = page.getByRole("complementary").getByRole("link", {name: "Changelog"});
     assert.ok((await link.boundingBox()).height >= 43.5, "mobile changelog link is a full touch target");
     await link.click();

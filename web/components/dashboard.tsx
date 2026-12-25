@@ -1,8 +1,9 @@
 "use client";
 
 import {useCallback, useEffect, useRef, useState} from "react";
-import {Database, LogOut, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Plus, ScrollText, Sun} from "lucide-react";
+import {Database, LogOut, Menu, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Plus, ScrollText, Sun, X} from "lucide-react";
 import {toast, Toaster} from "sonner";
+import {useScrolled} from "./landing-header";
 import {Management} from "./management";
 import {Recovery} from "./recovery";
 import {Schedules} from "./schedules";
@@ -132,7 +133,9 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
   const [historyVersion, setHistoryVersion] = useState(0);
   const [inventoryVersion, setInventoryVersion] = useState(0);
   const backupButton = useRef<HTMLButtonElement>(null);
-  const nav = useRef<HTMLElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const scrolled = useScrolled();
   const selectConnection = useCallback((id: string) => {
     setDatabase(id);
     setInventoryVersion(version => version + 1);
@@ -163,6 +166,7 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
 
   useEffect(() => {
     function syncView() {
+      setMenuOpen(false);
       const hash = window.location.hash.slice(1);
       if (hash === "main-content") return;
       setView(hash === "workflows" ? "backup" : viewNames.find(name => name === hash) ?? "overview");
@@ -173,14 +177,33 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
     return () => window.removeEventListener("hashchange", syncView);
   }, []);
 
-  // Keep the current page visible in the swipeable mobile navigation.
+  function closeMenu() {
+    menuButton.current?.focus({preventScroll: true});
+    setMenuOpen(false);
+  }
+
   useEffect(() => {
-    const row = nav.current;
-    const link = row?.querySelector<HTMLElement>('[aria-current="page"]');
-    if (!row || !link || row.scrollWidth <= row.clientWidth) return;
-    const offset = link.getBoundingClientRect().left - row.getBoundingClientRect().left;
-    row.scrollLeft += offset - (row.clientWidth - link.offsetWidth) / 2;
-  }, [view]);
+    if (!menuOpen) return;
+    function onKeyDown(event: KeyboardEvent) {
+      // An open theme picker handles Escape first.
+      if (event.key === "Escape" && !event.defaultPrevented) closeMenu();
+    }
+    const desktop = window.matchMedia("(min-width: 761px)");
+    const onResize = () => {if (desktop.matches) setMenuOpen(false);};
+    onResize();
+    window.addEventListener("keydown", onKeyDown);
+    desktop.addEventListener("change", onResize);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      desktop.removeEventListener("change", onResize);
+    };
+  }, [menuOpen]);
+
+  function followMenuLink() {
+    if (!menuOpen) return;
+    closeMenu();
+    window.scrollTo(0, 0);
+  }
 
   useEffect(() => {
     let current = true;
@@ -205,30 +228,44 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
     (view === "overview" || view === "retention" || view === "recovery") && selected?.managementReady === false ? "Backup worker" : "";
   const ThemeIcon = theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
   const SidebarIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
-  return <div className="dashboard-shell">
+  const themePicker = (compact: boolean) => <Picker value={theme} onChange={changeTheme} label="Color theme" placeholder="Color theme"
+    options={[...themes]} icon={<ThemeIcon size={16} aria-hidden="true" className="shrink-0 text-raft-muted"/>} compact={compact}/>;
+  return <div className="dashboard-shell" data-menu-open={menuOpen}>
     <a className="skip-link" href="#main-content">Skip to content</a>
-    <aside id="dashboard-sidebar" className="dashboard-sidebar">
-      <a href="#overview" className="brand-link" aria-label="DBRaft overview">
+    <aside id="dashboard-sidebar" className="dashboard-sidebar" data-scrolled={scrolled}>
+      <a href="#overview" className="brand-link" aria-label="DBRaft overview" onClick={followMenuLink}>
         <img className="brand-light" alt="" src="/brand/dbraft-logo.svg" width={139} height={43}/>
         <img className="brand-dark" alt="" src="/brand/dbraft-logo-dark.svg" width={139} height={43}/>
       </a>
-      <nav ref={nav} aria-label="Dashboard" className="dashboard-nav">
-        {navigation.map(group => <div key={group.views[0]} className="dashboard-nav-group">
-          {group.label && <p className="dashboard-nav-label">{group.label}</p>}
-          {group.views.map(name => {
-            const {label} = views[name];
-            return <a key={name} href={"#" + name} aria-current={view === name ? "page" : undefined} aria-label={label} title={label}>
-              <svg width="17" height="17" aria-hidden="true" focusable="false"><use href={"/icons/dashboard.svg#" + name}/></svg><span>{label}</span>
-            </a>;
-          })}
-        </div>)}
-      </nav>
-      <a href="/changelog" className="sidebar-changelog" aria-label="Changelog" title="Changelog">
-        <ScrollText size={17} strokeWidth={1.75} aria-hidden="true"/><span>Changelog</span>
-      </a>
+      <button ref={menuButton} type="button" className="icon-button menu-toggle" aria-controls="dashboard-menu" aria-expanded={menuOpen}
+        aria-label={menuOpen ? "Close menu" : "Open menu"} onClick={() => setMenuOpen(!menuOpen)}>
+        {menuOpen ? <X size={22} aria-hidden="true"/> : <Menu size={22} aria-hidden="true"/>}
+      </button>
+      <div id="dashboard-menu" className="dashboard-menu">
+        <nav aria-label="Dashboard" className="dashboard-nav">
+          {navigation.map(group => <div key={group.views[0]} className="dashboard-nav-group">
+            {group.label && <p className="dashboard-nav-label">{group.label}</p>}
+            {group.views.map(name => {
+              const {label} = views[name];
+              return <a key={name} href={"#" + name} aria-current={view === name ? "page" : undefined} aria-label={label} title={label}
+                onClick={followMenuLink}>
+                <svg width="17" height="17" aria-hidden="true" focusable="false"><use href={"/icons/dashboard.svg#" + name}/></svg><span>{label}</span>
+              </a>;
+            })}
+          </div>)}
+        </nav>
+        <a href="/changelog" className="sidebar-changelog" aria-label="Changelog" title="Changelog">
+          <ScrollText size={17} strokeWidth={1.75} aria-hidden="true"/><span>Changelog</span>
+        </a>
+        <div className="menu-settings">
+          {themePicker(false)}
+          {googleSignOut && <a href="/oauth2/sign_out?rd=/" className={secondaryButton}><LogOut size={17} aria-hidden="true"/>Log out</a>}
+        </div>
+      </div>
     </aside>
+    {menuOpen && <div className="menu-backdrop" aria-hidden="true" onClick={closeMenu}/>}
 
-    <div className="dashboard-body">
+    <div className="dashboard-body" inert={menuOpen}>
       <header className="dashboard-topbar">
         <div className="topbar-start">
           <button type="button" className="icon-button sidebar-toggle" aria-controls="dashboard-sidebar"
@@ -244,8 +281,7 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
             <Picker id="database-choice" value={database} onChange={setDatabase} placeholder="Select a database"
               options={connections.map(item => ({value: item.id, label: item.name + " · " + item.type}))}/>
           </div>}
-          <Picker value={theme} onChange={changeTheme} label="Color theme" placeholder="Color theme" options={[...themes]}
-            icon={<ThemeIcon size={16} aria-hidden="true" className="shrink-0 text-raft-muted"/>} compact/>
+          {themePicker(true)}
           {googleSignOut && <a href="/oauth2/sign_out?rd=/" aria-label="Log out" title="Log out"
             className="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-md px-2 text-sm text-raft-muted hover:bg-raft-panel">
             <LogOut size={17} aria-hidden="true"/><span className="hidden sm:inline">Log out</span>

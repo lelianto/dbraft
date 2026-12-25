@@ -53,6 +53,12 @@ async function assertMinTouchTarget(locator, label, minSize = 44) {
   );
 }
 
+async function openView(page, name) {
+  await page.getByRole("button", {name: "Open menu"}).click();
+  await page.getByRole("navigation", {name: "Dashboard"}).getByRole("link", {name, exact: true}).click();
+  await page.getByRole("button", {name: "Open menu"}).waitFor();
+}
+
 test("mobile viewports support onboarding, connections, backup, recovery, schedules, retention, and error states without overflow", {timeout: 90_000}, async t => {
   if (process.env.DBRAFT_BROWSER_TEST !== "1") {
     t.skip("Set DBRAFT_BROWSER_TEST=1 to run Playwright mobile viewport tests");
@@ -234,14 +240,38 @@ if (process.argv[2] === 'listremotes') process.stdout.write(process.argv.include
         const focusedClass = await page.evaluate(() => document.activeElement?.className || "");
         assert.match(focusedClass, /skip-link/, `${vp.name}: Skip link should be first Tab stop`);
 
-        // Check mobile topbar & nav touch targets
-        await assertMinTouchTarget(page.getByRole("button", {name: /sidebar/i}), `${vp.name} sidebar toggle`);
+        // Navigation stays behind the menu button, with full touch targets once open
+        const menuButton = page.getByRole("button", {name: "Open menu"});
+        assert.equal(await page.getByRole("navigation", {name: "Dashboard"}).isVisible(), false, `${vp.name}: menu starts closed`);
+        await assertMinTouchTarget(menuButton, `${vp.name} menu button`);
+        await menuButton.click();
+        await assertNoHorizontalOverflow(page, `${vp.name} open menu`);
         await assertMinTouchTarget(page.getByRole("combobox", {name: "Color theme"}), `${vp.name} theme picker`);
         const navLinks = page.getByRole("navigation", {name: "Dashboard"}).getByRole("link");
         const navCount = await navLinks.count();
+        assert.equal(navCount, 7, `${vp.name}: every view is in the menu`);
         for (let i = 0; i < navCount; i++) {
           await assertMinTouchTarget(navLinks.nth(i), `${vp.name} nav link #${i}`);
         }
+
+        // Escape closes an open theme picker first, then the menu, and returns focus
+        await page.getByRole("combobox", {name: "Color theme"}).click();
+        await page.getByRole("option", {name: "Dark"}).waitFor();
+        await page.keyboard.press("Escape");
+        await page.getByRole("option", {name: "Dark"}).waitFor({state: "hidden"});
+        assert.equal(await navLinks.first().isVisible(), true, `${vp.name}: menu survives closing the theme picker`);
+        await page.keyboard.press("Escape");
+        await navLinks.first().waitFor({state: "hidden"});
+        assert.equal(await menuButton.evaluate(button => button === document.activeElement), true, `${vp.name}: focus returns to the menu button`);
+
+        // Tapping outside or growing past the mobile layout also closes it
+        await menuButton.click();
+        await page.locator(".menu-backdrop").click({position: {x: vp.width / 2, y: vp.height - 10}});
+        await navLinks.first().waitFor({state: "hidden"});
+        await menuButton.click();
+        await page.setViewportSize({width: 1024, height: vp.height});
+        await page.locator(".dashboard-shell[data-menu-open=false]").waitFor();
+        await page.setViewportSize({width: vp.width, height: vp.height});
 
         // 2. Connections: onboarding form, error state (without secret leak!), and save
         await page.getByRole("link", {name: "Start setup"}).click();
@@ -270,10 +300,17 @@ if (process.argv[2] === 'listremotes') process.stdout.write(process.argv.include
         await page.getByRole("option", {name: /Alpha Production DB/i}).click();
 
         // 3. Overview + Health Summary + Run backup modal
-        await page.getByRole("navigation", {name: "Dashboard"}).getByRole("link", {name: "Overview", exact: true}).click();
+        await openView(page, "Overview");
         await page.getByRole("region", {name: "Backup health summary"}).waitFor();
         await page.getByRole("heading", {name: "Backup health summary"}).waitFor();
         await assertNoHorizontalOverflow(page, `${vp.name} overview + health summary`);
+
+        // The header stays in reach while scrolling, and a chosen view starts at the top
+        await page.evaluate(() => window.scrollTo(0, 400));
+        await page.waitForFunction(() => window.scrollY > 0);
+        assert.equal((await page.getByRole("complementary").boundingBox()).y, 0, `${vp.name}: header is sticky`);
+        await openView(page, "Overview");
+        assert.equal(await page.evaluate(() => window.scrollY), 0, `${vp.name}: view opens at the top`);
 
         const runBtn = page.getByRole("button", {name: "Run backup", exact: true});
         await assertMinTouchTarget(runBtn, `${vp.name} Run backup button`);
@@ -290,7 +327,7 @@ if (process.argv[2] === 'listremotes') process.stdout.write(process.argv.include
         await dialog.waitFor({state: "hidden"});
 
         // 4. Recovery verification + Download Recovery Kit
-        await page.getByRole("navigation", {name: "Dashboard"}).getByRole("link", {name: "Recovery", exact: true}).click();
+        await openView(page, "Recovery");
         await page.locator("#recovery-backup").waitFor();
         await assertNoHorizontalOverflow(page, `${vp.name} recovery initial`);
         await page.locator("#recovery-backup").click();
@@ -301,7 +338,7 @@ if (process.argv[2] === 'listremotes') process.stdout.write(process.argv.include
         await assertNoHorizontalOverflow(page, `${vp.name} recovery verified`);
 
         // 5. Schedules edit
-        await page.getByRole("navigation", {name: "Dashboard"}).getByRole("link", {name: "Schedules", exact: true}).click();
+        await openView(page, "Schedules");
         await page.locator("#schedule-choice").waitFor();
         await assertNoHorizontalOverflow(page, `${vp.name} schedules list`);
         await page.locator("#schedule-choice").click();
@@ -314,7 +351,7 @@ if (process.argv[2] === 'listremotes') process.stdout.write(process.argv.include
         await page.getByText("Schedule updated").first().waitFor();
 
         // 6. Retention policy + preview + DELETE confirmation
-        await page.getByRole("navigation", {name: "Dashboard"}).getByRole("link", {name: "Retention", exact: true}).click();
+        await openView(page, "Retention");
         await page.getByRole("heading", {name: "Backup policy"}).waitFor();
         await assertNoHorizontalOverflow(page, `${vp.name} retention initial`);
         await page.getByLabel("Days to keep").fill(vp.width === 390 ? "14" : "21");

@@ -368,16 +368,14 @@ b, strong { font-weight: 600; }
 @media (max-width: 760px) {
   .dashboard-shell { --dashboard-gutter: 16px; --dashboard-gap: 16px; --raft-radius-stage: 24px; display: block; }
   .setup-section { scroll-margin-top: 16px; }
-  .dashboard-topbar { position: static; min-height: 58px; padding: 8px var(--dashboard-gutter); gap: 8px; }
-  .topbar-actions { gap: 8px; }
-  .sidebar-toggle { flex: none; }
-  .topbar-current { display: none; }
+  /* The mobile menu holds everything else in this bar. */
+  .dashboard-topbar { position: static; min-height: 0; padding: 4px var(--dashboard-gutter) 0; }
+  .dashboard-topbar:not(:has(.database-picker)), .topbar-start, .topbar-actions > :not(.database-picker) { display: none; }
+  .topbar-actions { width: 100%; }
   .database-picker { width: 100%; gap: 8px; }
   .database-picker label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .control-button, .control-field { min-height: 44px; }
   .icon-button { width: 44px; height: 44px; }
-  .picker-compact { min-width: 0; width: 52px; justify-content: center; padding-inline: 7px; }
-  .picker-compact .picker-value { display: none; }
   .picker-item { display: flex; min-height: 44px; align-items: center; }
   .database-picker .picker { width: 100%; }
   .dashboard-main { padding-block: 26px 120px; }
