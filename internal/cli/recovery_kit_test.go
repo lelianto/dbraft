@@ -77,11 +77,12 @@ func TestRunRecoveryKitCreatesVerifiedOfflineBundleAndFailsClosed(t *testing.T) 
 		files[f.Name] = b
 	}
 
-	for _, required := range []string{"README-RECOVERY.md", "manifest.age.json", "recovery-metadata.json", "SHA256SUMS.txt"} {
+	for _, required := range []string{"README-RECOVERY.md", "manifest.age.json", "recovery-metadata.json", "Restore-DBRaft.ps1", "SHA256SUMS.txt"} {
 		if len(files[required]) == 0 {
 			t.Fatalf("missing required recovery kit entry %s", required)
 		}
 	}
+	checked := make(map[string]bool)
 	for _, line := range strings.Split(strings.TrimSpace(string(files["SHA256SUMS.txt"])), "\n") {
 		parts := strings.SplitN(line, "  ", 2)
 		if len(parts) != 2 {
@@ -90,6 +91,12 @@ func TestRunRecoveryKitCreatesVerifiedOfflineBundleAndFailsClosed(t *testing.T) 
 		sum := sha256.Sum256(files[parts[1]])
 		if hex.EncodeToString(sum[:]) != parts[0] {
 			t.Fatalf("checksum mismatch for %s", parts[1])
+		}
+		checked[parts[1]] = true
+	}
+	for name := range files {
+		if name != "SHA256SUMS.txt" && !checked[name] {
+			t.Fatalf("missing checksum for %s", name)
 		}
 	}
 	if !strings.Contains(string(files["README-RECOVERY.md"]), "pg_restore") {

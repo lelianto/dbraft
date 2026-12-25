@@ -14,7 +14,8 @@ export function engineFamily(provider: ConnectionProvider): "postgres" | "mongo"
   return "postgres";
 }
 export type ConnectionSettings = {name: string; provider: ConnectionProvider; url: string; ca?: string};
-export type NativeSchedule = {kind: "cron"; expression: string; timezone: string} | {kind: "interval"; expression: string};
+export type SchedulePreset = {name: string; time?: string; day?: string};
+export type NativeSchedule = {kind: "cron"; expression: string; timezone: string; preset?: SchedulePreset} | {kind: "interval"; expression: string};
 export type ManifestKeyring = {active: string; keys: Record<string, string>};
 export type ManagedConnection = ConnectionSettings & {
   id: string;

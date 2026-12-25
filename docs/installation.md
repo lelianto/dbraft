@@ -2,6 +2,8 @@
 
 DBRaft publishes prebuilt binaries for macOS and Linux on AMD64 and ARM64. Choose a [verified release archive](#install-a-release-archive) if you want the CLI without installing Go, or [install with Go](#install-with-go) if Go is already on your machine.
 
+For offline recovery on Windows, use the PowerShell helper and checksum included in a Recovery Kit. See [Windows offline recovery](recovery.md#windows-offline-recovery) for verification and native tool setup.
+
 ## Install a release archive
 
 Copy the block into a terminal from any directory. Use the tag shown on the [latest release page](https://github.com/lelianto/dbraft/releases/latest) to install a newer version. The script checks the SHA-256 of the archive before extracting it and installs the CLI into `~/.local/bin` by default.

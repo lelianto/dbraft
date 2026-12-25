@@ -189,12 +189,12 @@ export async function stopAllManagedWorkers() {
   }));
 }
 
-export function registerGracefulShutdown() {
+export function registerGracefulShutdown(stopSampling: () => Promise<void>) {
   if (processState.dbraftShutdownRegistered || process.env.NEXT_PHASE === "phase-production-build") return;
   processState.dbraftShutdownRegistered = true;
   const shutdown = (signal: NodeJS.Signals) => {
     if (processState.dbraftShuttingDown) return;
-    void stopAllManagedWorkers().finally(() => {
+    void Promise.allSettled([stopAllManagedWorkers(), stopSampling()]).finally(() => {
       process.exit(signal === "SIGTERM" || signal === "SIGINT" ? 0 : 1);
     });
   };

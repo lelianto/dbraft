@@ -49,16 +49,17 @@ export async function readBody(req: NextRequest): Promise<Record<string, unknown
   }
 }
 
-export async function workerManagement(db: Database, path: string, method = "GET", body?: object) {
+export async function workerManagement(db: Database, path: string, method = "GET", body?: object, signal?: AbortSignal) {
   if (!db.managementToken) throw new RequestError(503, "Worker management is unavailable");
   const origin = db.managed ? await managedWorkerOrigin(db.managed) : db.workerOrigin;
+  const deadline = AbortSignal.timeout(method !== "POST" ? 20_000 : path.startsWith("integrity/scan") ? 1_805_000 : 305_000);
   return fetch(origin + "/manage/" + path, {
     method,
     headers: {Authorization: "Bearer " + db.managementToken, ...(body && {"Content-Type": "application/json"})},
     body: body ? JSON.stringify(body) : undefined,
     redirect: "error",
     cache: "no-store",
-    signal: AbortSignal.timeout(method !== "POST" ? 20_000 : path.startsWith("integrity/scan") ? 1_805_000 : 305_000),
+    signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
   });
 }
 

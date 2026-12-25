@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -181,7 +182,10 @@ type storageDestination struct {
 type storageUsage struct {
 	storageQuota
 	storageDestination
-	BackupBytes *int64 `json:"backupBytes"`
+	BackupBytes   *int64 `json:"backupBytes"`
+	ArchiveBytes  *int64 `json:"archiveBytes"`
+	ManifestBytes *int64 `json:"manifestBytes"`
+	ObjectCount   *int64 `json:"objectCount"`
 }
 
 func (c Catalog) StorageDestination(ctx context.Context) (any, error) {
@@ -211,22 +215,56 @@ func storageCommand(ctx context.Context, timeout time.Duration, args ...string) 
 	return exec.CommandContext(commandCtx, "rclone", args...).Output()
 }
 
+type storageSize struct {
+	Bytes    *int64 `json:"bytes"`
+	Count    *int64 `json:"count"`
+	Sizeless int64  `json:"sizeless"`
+}
+
+func parseStorageSize(output []byte) storageSize {
+	var size storageSize
+	if json.Unmarshal(output, &size) != nil {
+		return storageSize{}
+	}
+	if size.Sizeless != 0 || (size.Bytes != nil && *size.Bytes < 0) {
+		size.Bytes = nil
+	}
+	if size.Count != nil && *size.Count < 0 {
+		size.Count = nil
+	}
+	return size
+}
+
+func sumStorageValues(first, second *int64) *int64 {
+	if first == nil || second == nil || *first > math.MaxInt64-*second {
+		return nil
+	}
+	total := *first + *second
+	return &total
+}
+
+func (c Catalog) objectSize(ctx context.Context, pattern string) storageSize {
+	output, err := storageCommand(ctx, 10*time.Second, "size", "--json", "--max-depth", "1", "--include", pattern, "--", c.Destination)
+	if err != nil {
+		return storageSize{}
+	}
+	return parseStorageSize(output)
+}
+
 func (c Catalog) Quota(ctx context.Context) (any, error) {
 	destination, err := c.storageDestination(ctx)
 	if err != nil {
 		return nil, err
 	}
 	usage := storageUsage{storageDestination: destination}
-	if output, err := storageCommand(ctx, 10*time.Second, "size", "--json", "--max-depth", "1",
-		"--include", "/*.age", "--include", "/*.age.json", "--", c.Destination); err == nil {
-		var size struct {
-			Bytes    *int64 `json:"bytes"`
-			Sizeless int64  `json:"sizeless"`
-		}
-		if json.Unmarshal(output, &size) == nil && size.Sizeless == 0 && size.Bytes != nil && *size.Bytes >= 0 {
-			usage.BackupBytes = size.Bytes
-		}
-	}
+	manifestSizes := make(chan storageSize, 1)
+	go func() { manifestSizes <- c.objectSize(ctx, "/*.age.json") }()
+	archives := c.objectSize(ctx, "/*.age")
+	manifests := <-manifestSizes
+	usage.ArchiveBytes = archives.Bytes
+	usage.ManifestBytes = manifests.Bytes
+	usage.BackupBytes = sumStorageValues(archives.Bytes, manifests.Bytes)
+	usage.ObjectCount = sumStorageValues(archives.Count, manifests.Count)
 	if output, err := storageCommand(ctx, 4*time.Second, "about", c.Destination, "--json"); err == nil {
 		var quota storageQuota
 		if json.Unmarshal(output, &quota) == nil {

@@ -36,12 +36,43 @@ test("GFS retention keeps tiered copies of real encrypted backups and deletes on
   await call(manage, 200, policy);
   assert.deepEqual((await call(manage + "&view=policy", 200)).gfs, gfs);
 
+  const templateName = "Monthly token=synthetic-template-label";
+  const template = await call("/api/manage", 201, {action: "retention-template-create", name: templateName, days: 1, minKeep: 2, gfs});
+  const apply = {action: "retention-template-apply", id: template.id, version: 1};
+  await call("/api/manage", 400, apply);
+  await call(manage, 409, apply);
+  if (process.env.DBRAFT_BROWSER_TEST === "1") {
+    const page = await openBrowser(t, dashboard.origin, "retention");
+    await page.getByLabel("Workspace template").selectOption(template.id);
+    assert.equal(await page.getByRole("button", {name: "Apply template"}).isDisabled(), true);
+    await page.getByLabel("Replace the current connection policy").check();
+    await page.getByRole("button", {name: "Apply template"}).click();
+    await page.getByText("Template applied. Preview retention before selecting backups for deletion.").waitFor();
+    const history = page.locator("details").filter({hasText: "Connection policy history"});
+    await history.locator("summary").click();
+    await history.getByText(templateName + " (v1)", {exact: false}).waitFor();
+    await page.close();
+  } else {
+    await call(manage, 200, {...apply, replace: true});
+  }
+  const appliedPolicy = await call(manage + "&view=policy", 200);
+  assert.deepEqual(appliedPolicy.template, {id: template.id, name: templateName, version: 1});
+  const updated = await call("/api/manage", 200, {action: "retention-template-update", id: template.id,
+    version: 1, name: "Longer policy", days: 365, minKeep: 3, gfs: null});
+  assert.equal(updated.version, 2);
+  assert.deepEqual(await call(manage + "&view=policy", 200), appliedPolicy);
+  await call("/api/manage", 200, {action: "retention-template-delete", id: template.id, version: 2});
+  assert.deepEqual(await call("/api/manage?view=retention-templates", 200), {items: []});
+  const history = await call(manage + "&view=retention-policy-history", 200);
+  assert.deepEqual(history.items[0].policy, appliedPolicy);
+
   const preview = await call(manage, 200, {action: "retention-dry-run"});
   assert.deepEqual(preview.candidates, ["m2-early", "m4-late"]);
   assert.deepEqual(preview.kept.map(({id, reasons}) => [id, reasons]), [
     ["today", ["minimum", "recent", "monthly"]], ["m2-late", ["minimum", "monthly"]], ["m3-late", ["monthly"]]]);
 
   const remove = ids => ({action: "retention-delete", confirm: "DELETE", ids});
+  await call(manage, 400, {...remove(["m4-late"]), confirm: ""});
   await call(manage, 409, remove(["m4-late", "m3-late"]));
   assert.equal((await readdir(source.archives)).length, 10, "a refused request deletes nothing");
 
@@ -53,6 +84,7 @@ test("GFS retention keeps tiered copies of real encrypted backups and deletes on
     assert.equal(await page.getByLabel("Tier timezone").inputValue(), "Asia/Jakarta");
     await page.getByLabel("Daily copies").fill("1");
     assert.equal(await page.getByRole("button", {name: "Preview retention"}).isDisabled(), true, "preview uses the saved policy");
+    await page.getByLabel("Replace the applied template with this manual policy").check();
     await page.getByRole("button", {name: "Save policy"}).click();
     await page.getByRole("button", {name: "Preview retention"}).click();
     const kept = page.getByRole("list", {name: "Kept backups"});
@@ -69,10 +101,21 @@ test("GFS retention keeps tiered copies of real encrypted backups and deletes on
     ["m2-early.age", "m2-late.age", "m3-late.age", "today.age"]);
   await call("/api/recovery?database=" + source.id, 200, {action: "verify", id: "m3-late"});
 
-  await call(manage, 200, {...policy, gfs: null});
+  await call(manage, 200, {...policy, gfs: null, replace: true});
   assert.equal((await call(manage + "&view=policy", 200)).gfs, undefined);
-  const audit = (await call("/api/manage?view=audit&action=retention", 200)).items.map(item => item.action + " " + item.detail);
-  assert.ok(audit.includes("retention.policy days=1 minKeep=2 gfs=0d/0w/3m/0y Asia/Jakarta"), audit.join("\n"));
-  assert.ok(audit.includes("retention.policy days=1 minKeep=2 gfs=off"));
-  assert.ok(audit.includes("retention.delete count=1"));
+  const audit = (await call("/api/manage?view=audit&action=retention", 200)).items;
+  const actions = audit.map(item => item.action + " " + item.detail);
+  assert.ok(actions.includes("retention.policy days=1 minKeep=2 gfs=0d/0w/3m/0y Asia/Jakarta"), actions.join("\n"));
+  assert.ok(actions.includes("retention.policy days=1 minKeep=2 gfs=off"));
+  assert.ok(actions.includes("retention.delete count=1"));
+  for (const [action, resource, detail] of [
+    ["create", template.id, "version=1"],
+    ["apply", source.id, `template=${template.id} version=1`],
+    ["update", template.id, "version=2"],
+    ["delete", template.id, "version=2"],
+  ]) {
+    assert.ok(audit.some(item => item.action === "retention.template." + action && item.resource === resource &&
+      item.detail === detail && item.outcome === "success"), `missing audit event for ${action}`);
+  }
+  assert.ok(!JSON.stringify(audit).includes("synthetic-template-label"));
 });

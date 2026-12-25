@@ -40,6 +40,7 @@ type Worker struct {
 	delivery atomic.Pointer[Record]
 	drained  atomic.Bool
 	context  context.Context
+	schedule atomic.Pointer[activeSchedule]
 }
 
 const (

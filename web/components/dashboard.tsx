@@ -1,10 +1,11 @@
 "use client";
 
 import {useCallback, useEffect, useRef, useState} from "react";
-import {Database, LogOut, Menu, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Plus, ScrollText, Sun, X} from "lucide-react";
+import {CalendarDays, Database, LogOut, Menu, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Plus, ScrollText, Sun, X} from "lucide-react";
 import {toast, Toaster} from "sonner";
 import {useScrolled} from "./landing-header";
 import {Management} from "./management";
+import {BackupCalendar} from "./backup-calendar";
 import {Recovery} from "./recovery";
 import {Schedules} from "./schedules";
 import {NativeScheduleSettings} from "./native-schedule";
@@ -22,6 +23,7 @@ const views = {
   overview: {label: "Overview", title: "Backup overview", description: "Review backup activity, storage usage, and worker alerts."},
   connections: {label: "Connections", title: "Database connections", description: "See which databases are supported and where each connection backs up."},
   schedules: {label: "Schedules", title: "Backup schedules", description: "Configure a worker schedule or manage SendMQ deliveries."},
+  calendar: {label: "Calendar", title: "Backup calendar", description: "Review projected schedules and recorded runs across connections."},
   recovery: {label: "Recovery", title: "Recovery", description: "Verify encrypted backups and prepare them for offline recovery."},
   backup: {label: "Backup", title: "Database backups", description: "Run encrypted backups with saved connections and track verification."},
   migration: {label: "Migration", title: "PostgreSQL migration", description: "Run a masked migration, review reconciliation, and manage cutover and rollback."},
@@ -31,7 +33,7 @@ type View = keyof typeof views;
 const viewNames = Object.keys(views) as View[];
 const navigation: {label?: string; views: View[]}[] = [
   {views: ["overview", "connections"]},
-  {label: "Protect", views: ["backup", "schedules", "retention"]},
+  {label: "Protect", views: ["backup", "schedules", "calendar", "retention"]},
   {label: "Restore", views: ["recovery", "migration"]},
 ];
 const themes = [
@@ -127,6 +129,7 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
   const [account, setAccount] = useState<AccountProfile>();
   const [database, setDatabase] = useState("");
   const [view, setView] = useState<View>("overview");
+  const [recoveryLink, setRecoveryLink] = useState<{database: string; backup: string}>();
   const [status, setStatus] = useState("Loading databases…");
   const [inventoryLoaded, setInventoryLoaded] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
@@ -167,15 +170,27 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
   useEffect(() => {
     function syncView() {
       setMenuOpen(false);
-      const hash = window.location.hash.slice(1);
+      const [hash, search] = window.location.hash.slice(1).split("?", 2);
       if (hash === "main-content") return;
       setView(hash === "workflows" ? "backup" : viewNames.find(name => name === hash) ?? "overview");
+      if (hash === "recovery" && search) {
+        const params = new URLSearchParams(search);
+        const database = params.get("database");
+        const backup = params.get("backup");
+        setRecoveryLink(database && backup && /^[a-zA-Z0-9_-]{1,100}$/.test(backup) ? {database, backup} : undefined);
+      } else {
+        setRecoveryLink(undefined);
+      }
       setBackupOpen(false);
     }
     syncView();
     window.addEventListener("hashchange", syncView);
     return () => window.removeEventListener("hashchange", syncView);
   }, []);
+
+  useEffect(() => {
+    if (recoveryLink && connections.some(connection => connection.id === recoveryLink.database)) setDatabase(recoveryLink.database);
+  }, [connections, recoveryLink]);
 
   function closeMenu() {
     menuButton.current?.focus({preventScroll: true});
@@ -249,7 +264,9 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
               const {label} = views[name];
               return <a key={name} href={"#" + name} aria-current={view === name ? "page" : undefined} aria-label={label} title={label}
                 onClick={followMenuLink}>
-                <svg width="17" height="17" aria-hidden="true" focusable="false"><use href={"/icons/dashboard.svg#" + name}/></svg><span>{label}</span>
+                {name === "calendar" ? <CalendarDays size={17} aria-hidden="true"/> :
+                  <svg width="17" height="17" aria-hidden="true" focusable="false"><use href={"/icons/dashboard.svg#" + name}/></svg>}
+                <span>{label}</span>
               </a>;
             })}
           </div>)}
@@ -276,7 +293,7 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
           <span className="topbar-current">{currentView.label}</span>
         </div>
         <div className="topbar-actions">
-          {connections.length > 0 && !workflow && <div className="database-picker">
+          {connections.length > 0 && !workflow && view !== "calendar" && <div className="database-picker">
             <label htmlFor="database-choice"><Database size={16} aria-hidden="true"/><span>Database</span></label>
             <Picker id="database-choice" value={database} onChange={setDatabase} placeholder="Select a database"
               options={connections.map(item => ({value: item.id, label: item.name + " · " + item.type}))}/>
@@ -300,8 +317,9 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
           </button>}
         </header>
         {view === "connections" && <Connections database={database} onConnect={selectConnection}/>}
+        {view === "calendar" && <BackupCalendar connections={connections}/>}
         {workflow && <PostgresWorkflows key={view} kind={view} database={database} onDatabaseChange={setDatabase}/>}
-        {view !== "connections" && !workflow && !database && (inventoryLoaded && connections.length === 0 ?
+        {view !== "connections" && view !== "calendar" && !workflow && !database && (inventoryLoaded && connections.length === 0 ?
           <Card><DashboardEmptyState title="Connect your first database"
             description="Test a database connection, choose where to keep encrypted backups, and verify your first recovery point.">
             <a className={primaryButton} href="#connections">Start setup</a>
@@ -311,13 +329,14 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
             "Set up encrypted backup storage for the saved connection, or configure the management token for a host-managed worker."}>
           <a className={primaryButton} href="#connections">Open Connections</a>
         </DashboardEmptyState></Card>}
-        {view !== "connections" && !workflow && database && !setup && <div key={"view-" + database}>
+        {view !== "connections" && view !== "calendar" && !workflow && database && !setup && <div key={"view-" + database}>
           {view === "overview" && <Management database={database} view="overview" historyVersion={historyVersion}/>}
           {view === "schedules" && <div className="dashboard-stack">
             {nativeScheduling && <NativeScheduleSettings database={database}/>}
             {selected?.scheduleReady !== false && <Schedules database={database}/>}
           </div>}
-          {view === "recovery" && <Recovery database={database}/>}
+          {view === "recovery" && <Recovery key={recoveryLink?.backup} database={database}
+            initialID={recoveryLink?.database === database ? recoveryLink.backup : undefined}/>}
           {view === "retention" && <Management database={database} view="retention" historyVersion={0}/>}
         </div>}
         {canRunBackup && <BackupExecution key={"backup-" + database} database={database} open={backupOpen} onOpenChange={open => {

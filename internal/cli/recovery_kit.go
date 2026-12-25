@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -28,18 +29,22 @@ var (
 	kitSecretLeak      = regexp.MustCompile(`AGE-SECRET-KEY-`)
 )
 
+//go:embed recovery_ps/Restore-DBRaft.ps1
+var windowsRecoveryHelper []byte
+
 type recoveryKitMetadata struct {
-	BackupID            string `json:"backupId"`
-	Engine              string `json:"engine"`
-	ArchivePath         string `json:"archivePath"`
-	SHA256              string `json:"sha256"`
-	Bytes               int64  `json:"bytes"`
-	ManifestVersion     int    `json:"manifestVersion"`
-	KeyID               string `json:"keyId,omitempty"`
-	VerifiedAt          string `json:"verifiedAt,omitempty"`
-	GeneratedAt         string `json:"generatedAt"`
-	DBRaftVersion       string `json:"dbraftVersion"`
-	PrivateKeysIncluded bool   `json:"privateKeysIncluded"`
+	BackupID            string                `json:"backupId"`
+	Engine              string                `json:"engine"`
+	ArchivePath         string                `json:"archivePath"`
+	SHA256              string                `json:"sha256"`
+	Bytes               int64                 `json:"bytes"`
+	ManifestVersion     int                   `json:"manifestVersion"`
+	KeyID               string                `json:"keyId,omitempty"`
+	Compression         *compression.Resolved `json:"compression,omitempty"`
+	VerifiedAt          string                `json:"verifiedAt,omitempty"`
+	GeneratedAt         string                `json:"generatedAt"`
+	DBRaftVersion       string                `json:"dbraftVersion"`
+	PrivateKeysIncluded bool                  `json:"privateKeysIncluded"`
 }
 
 func runRecoveryKit(args []string) error {
@@ -108,6 +113,7 @@ func runRecoveryKit(args []string) error {
 		Bytes:               manifest.Bytes,
 		ManifestVersion:     manifest.Version,
 		KeyID:               manifest.KeyID,
+		Compression:         manifest.Compression,
 		GeneratedAt:         generatedAt,
 		DBRaftVersion:       version,
 		PrivateKeysIncluded: false,
@@ -129,30 +135,26 @@ func runRecoveryKit(args []string) error {
 
 	readmeBytes := []byte(renderRecoveryKitReadme(meta, manifest.Compression))
 
-	var sums strings.Builder
-	for _, entry := range []struct {
+	type kitEntry struct {
 		name string
 		data []byte
-	}{
+	}
+	entries := []kitEntry{
 		{"README-RECOVERY.md", readmeBytes},
 		{"manifest.age.json", prettyManifest},
 		{"recovery-metadata.json", metaBytes},
-	} {
+		{"Restore-DBRaft.ps1", windowsRecoveryHelper},
+	}
+	var sums strings.Builder
+	for _, entry := range entries {
 		h := sha256.Sum256(entry.data)
 		fmt.Fprintf(&sums, "%s  %s\n", hex.EncodeToString(h[:]), entry.name)
 	}
 
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	for _, entry := range []struct {
-		name string
-		data []byte
-	}{
-		{"README-RECOVERY.md", readmeBytes},
-		{"manifest.age.json", prettyManifest},
-		{"recovery-metadata.json", metaBytes},
-		{"SHA256SUMS.txt", []byte(sums.String())},
-	} {
+	entries = append(entries, kitEntry{"SHA256SUMS.txt", []byte(sums.String())})
+	for _, entry := range entries {
 		hdr := &zip.FileHeader{Name: entry.name, Method: zip.Deflate}
 		hdr.Modified = time.Now().UTC()
 		w, err := zw.CreateHeader(hdr)
@@ -281,6 +283,9 @@ Always restore into a fresh, empty target database first and verify rows before 
 `+"```sh"+`
 %s
 `+"```"+`
+On Windows, use the included PowerShell helper. Verify its SHA-256 and the exact
+manifest SHA-256 using digests retained separately on a trusted host. See the
+[Windows offline recovery guide](https://github.com/lelianto/dbraft/blob/main/docs/recovery.md#windows-offline-recovery).
 `,
 		meta.BackupID, meta.Engine, meta.ArchivePath, meta.SHA256, meta.Bytes,
 		meta.ManifestVersion, meta.GeneratedAt, meta.DBRaftVersion,

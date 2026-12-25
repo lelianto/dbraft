@@ -95,7 +95,7 @@ func run() error {
 		return serve()
 	}
 	if mode == "check-schedule" {
-		return checkSchedule(os.Args[2:])
+		return checkSchedule(os.Args[2:], os.Stdout)
 	}
 	if mode == "verify" || mode == "restore-archive" {
 		return runRecovery(mode)
@@ -287,7 +287,7 @@ func serve() error {
 	if !validSource(source) {
 		return fmt.Errorf("DBRAFT_SOURCE must be postgres, supabase, mongo, sqlite, mysql, or mariadb")
 	}
-	schedule, err := scheduler.Parse(config.Env("SCHEDULE_CRON"), config.Env("SCHEDULE_INTERVAL"), config.Env("SCHEDULE_TIMEZONE"))
+	schedule, err := workerSchedule()
 	if err != nil {
 		return err
 	}
@@ -369,7 +369,7 @@ func serve() error {
 		case <-ctx.Done():
 			return
 		case <-done:
-			schedule.Run(ctx, w.RunScheduled)
+			w.RunSchedule(schedule)
 		}
 	}()
 	scanDone := make(chan struct{})

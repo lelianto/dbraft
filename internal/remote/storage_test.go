@@ -3,10 +3,38 @@ package remote
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestStorageObjectSize(t *testing.T) {
+	for _, tc := range []struct {
+		raw          string
+		bytes, count int64
+		knownSize    bool
+		knownCount   bool
+	}{
+		{`{"bytes":0,"count":0,"sizeless":0}`, 0, 0, true, true},
+		{`{"bytes":9223372036854775807,"count":3000000}`, math.MaxInt64, 3000000, true, true},
+		{`{"bytes":21,"count":4,"sizeless":1}`, 0, 4, false, true},
+		{`{"bytes":-1,"count":-5}`, 0, 0, false, false},
+		{`{}`, 0, 0, false, false},
+		{`not json`, 0, 0, false, false},
+	} {
+		got := parseStorageSize([]byte(tc.raw))
+		if (got.Bytes != nil) != tc.knownSize || (got.Bytes != nil && *got.Bytes != tc.bytes) ||
+			(got.Count != nil) != tc.knownCount || (got.Count != nil && *got.Count != tc.count) {
+			t.Errorf("parseStorageSize(%s) = %+v", tc.raw, got)
+		}
+	}
+	max := int64(math.MaxInt64)
+	one := int64(1)
+	if sumStorageValues(&max, &one) != nil || sumStorageValues(&one, nil) != nil || *sumStorageValues(&one, &one) != 2 {
+		t.Fatal("invalid storage aggregate")
+	}
+}
 
 func TestCatalogQuotaSeparatesBackupBytesFromProviderQuota(t *testing.T) {
 	dir := t.TempDir()
@@ -14,9 +42,13 @@ func TestCatalogQuotaSeparatesBackupBytesFromProviderQuota(t *testing.T) {
 case "$1" in
   listremotes) [ "$2" = --long ] || exit 2; printf 'other: drive\nfixture: %s\n' "$FIXTURE_BACKEND" ;;
   size)
-    [ "$*" = 'size --json --max-depth 1 --include /*.age --include /*.age.json -- fixture:backups/db' ] || exit 2
-    [ "$FIXTURE_SIZE" != unavailable ] || exit 1
-    printf '%s\n' "$FIXTURE_SIZE" ;;
+    case "$*" in
+      'size --json --max-depth 1 --include /*.age -- fixture:backups/db') value="$FIXTURE_ARCHIVE" ;;
+      'size --json --max-depth 1 --include /*.age.json -- fixture:backups/db') value="$FIXTURE_MANIFEST" ;;
+      *) exit 2 ;;
+    esac
+    [ "$value" != unavailable ] || exit 1
+    printf '%s\n' "$value" ;;
   about)
     [ "$*" = 'about fixture:backups/db --json' ] || exit 2
     [ "$FIXTURE_QUOTA" != unavailable ] || exit 1
@@ -35,21 +67,22 @@ esac
 			t.Fatalf("destination = %+v, %v", got, err)
 		}
 	})
-	for _, tc := range []struct{ backend, size, quota, want string }{
-		{"drive", `{"bytes":42,"sizeless":0}`, `{"total":1000,"used":700,"free":300}`,
-			`{"total":1000,"used":700,"free":300,"destination":"fixture:backups/db","backend":"drive","backupBytes":42}`},
-		{"local", `{"bytes":0,"sizeless":0}`, `{"total":1000,"free":300}`,
-			`{"total":1000,"used":null,"free":300,"destination":"fixture:backups/db","backend":"local","backupBytes":0}`},
-		{"s3", `{"bytes":9,"sizeless":0}`, "unavailable",
-			`{"total":null,"used":null,"free":null,"destination":"fixture:backups/db","backend":"s3","backupBytes":9}`},
-		{"sftp", "unavailable", `{"used":700}`,
-			`{"total":null,"used":700,"free":null,"destination":"fixture:backups/db","backend":"sftp","backupBytes":null}`},
-		{"drive", `{"bytes":5,"sizeless":1}`, "unavailable",
-			`{"total":null,"used":null,"free":null,"destination":"fixture:backups/db","backend":"drive","backupBytes":null}`},
+	for _, tc := range []struct{ backend, archive, manifest, quota, want string }{
+		{"drive", `{"bytes":39,"count":2}`, `{"bytes":3,"count":2}`, `{"total":1000,"used":700,"free":300}`,
+			`{"total":1000,"used":700,"free":300,"destination":"fixture:backups/db","backend":"drive","backupBytes":42,"archiveBytes":39,"manifestBytes":3,"objectCount":4}`},
+		{"local", `{"bytes":0,"count":0}`, `{"bytes":0,"count":0}`, `{"total":1000,"free":300}`,
+			`{"total":1000,"used":null,"free":300,"destination":"fixture:backups/db","backend":"local","backupBytes":0,"archiveBytes":0,"manifestBytes":0,"objectCount":0}`},
+		{"s3", `{"bytes":9,"count":1}`, `{"bytes":0,"count":0}`, "unavailable",
+			`{"total":null,"used":null,"free":null,"destination":"fixture:backups/db","backend":"s3","backupBytes":9,"archiveBytes":9,"manifestBytes":0,"objectCount":1}`},
+		{"sftp", "unavailable", `{"bytes":3,"count":2}`, `{"used":700}`,
+			`{"total":null,"used":700,"free":null,"destination":"fixture:backups/db","backend":"sftp","backupBytes":null,"archiveBytes":null,"manifestBytes":3,"objectCount":null}`},
+		{"drive", `{"bytes":5,"count":3,"sizeless":1}`, `{"bytes":3,"count":2}`, "unavailable",
+			`{"total":null,"used":null,"free":null,"destination":"fixture:backups/db","backend":"drive","backupBytes":null,"archiveBytes":null,"manifestBytes":3,"objectCount":5}`},
 	} {
-		t.Run(tc.backend+tc.size, func(t *testing.T) {
+		t.Run(tc.backend+tc.archive, func(t *testing.T) {
 			t.Setenv("FIXTURE_BACKEND", tc.backend)
-			t.Setenv("FIXTURE_SIZE", tc.size)
+			t.Setenv("FIXTURE_ARCHIVE", tc.archive)
+			t.Setenv("FIXTURE_MANIFEST", tc.manifest)
 			t.Setenv("FIXTURE_QUOTA", tc.quota)
 			got, err := (Catalog{Destination: "fixture:backups/db"}).Quota(context.Background())
 			if err != nil {

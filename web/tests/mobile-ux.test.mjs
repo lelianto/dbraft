@@ -59,7 +59,7 @@ async function openView(page, name) {
   await page.getByRole("button", {name: "Open menu"}).waitFor();
 }
 
-test("mobile viewports support onboarding, connections, backup, recovery, schedules, retention, and error states without overflow", {timeout: 90_000}, async t => {
+test("mobile viewports support onboarding, connections, backup, recovery, schedules, calendar, retention, and error states without overflow", {timeout: 90_000}, async t => {
   if (process.env.DBRAFT_BROWSER_TEST !== "1") {
     t.skip("Set DBRAFT_BROWSER_TEST=1 to run Playwright mobile viewport tests");
     return;
@@ -88,6 +88,8 @@ test("mobile viewports support onboarding, connections, backup, recovery, schedu
         return send(res, 200, [
           {ID: "mobile-bk-01", Status: "succeeded", Started: recent, Finished: recent},
         ]);
+      case "/manage/calendar":
+        return send(res, 200, {items: [{ID: "mobile-bk-01", At: recent, Status: "succeeded", Recorded: true}], more: false});
       case "/manage/alerts":
         return send(res, 200, {items: []});
       case "/manage/storage":
@@ -247,11 +249,12 @@ if (process.argv[2] === 'listremotes') process.stdout.write(process.argv.include
         await menuButton.click();
         await assertNoHorizontalOverflow(page, `${vp.name} open menu`);
         await assertMinTouchTarget(page.getByRole("combobox", {name: "Color theme"}), `${vp.name} theme picker`);
-        const navLinks = page.getByRole("navigation", {name: "Dashboard"}).getByRole("link");
-        const navCount = await navLinks.count();
-        assert.equal(navCount, 7, `${vp.name}: every view is in the menu`);
-        for (let i = 0; i < navCount; i++) {
-          await assertMinTouchTarget(navLinks.nth(i), `${vp.name} nav link #${i}`);
+        const nav = page.getByRole("navigation", {name: "Dashboard"});
+        const navLinks = nav.getByRole("link");
+        const viewNames = ["Overview", "Connections", "Backup", "Schedules", "Calendar", "Retention", "Recovery", "Migration"];
+        assert.equal(await navLinks.count(), viewNames.length, `${vp.name}: every view is in the menu`);
+        for (const name of viewNames) {
+          await assertMinTouchTarget(nav.getByRole("link", {name, exact: true}), `${vp.name} ${name} nav link`);
         }
 
         // Escape closes an open theme picker first, then the menu, and returns focus
@@ -349,6 +352,16 @@ if (process.argv[2] === 'listremotes') process.stdout.write(process.argv.include
         await assertNoHorizontalOverflow(page, `${vp.name} schedule edit`);
         await saveScheduleBtn.click();
         await page.getByText("Schedule updated").first().waitFor();
+
+        await openView(page, "Calendar");
+        await page.getByLabel("Timezone", {exact: true}).fill("UTC");
+        await page.getByRole("button", {name: "Apply timezone"}).click();
+        await page.getByLabel("Calendar date").fill(recent.slice(0, 10));
+        await page.getByRole("link", {name: "Recovery and manifest: mobile-bk-01"}).waitFor();
+        await assertNoHorizontalOverflow(page, `${vp.name} calendar month`);
+        await page.getByRole("button", {name: "Day", exact: true}).click();
+        await page.getByRole("link", {name: "Recovery and manifest: mobile-bk-01"}).waitFor();
+        await assertNoHorizontalOverflow(page, `${vp.name} calendar day`);
 
         // 6. Retention policy + preview + DELETE confirmation
         await openView(page, "Retention");

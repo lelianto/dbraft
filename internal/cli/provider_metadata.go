@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lelianto/dbraft/internal/backup"
+	"github.com/lelianto/dbraft/internal/compression"
 	"github.com/lelianto/dbraft/internal/config"
 	"github.com/lelianto/dbraft/internal/mongo"
 	"github.com/lelianto/dbraft/internal/plan1"
@@ -32,6 +33,13 @@ func withProviderMetadata(src backup.Source, mode, provider string) (backup.Sour
 			return nil, fmt.Errorf("MongoDB metadata requires mongosh on PATH: %w", err)
 		}
 		wrapped.DumpName = "database.archive.gz"
+		resolved, err := compression.ForEngine("mongo")
+		if err != nil {
+			return nil, err
+		}
+		if resolved.Algorithm == "none" {
+			wrapped.DumpName = "database.archive"
+		}
 		wrapped.Collect = func(ctx context.Context) (plan1.ProviderBundle, error) {
 			return plan1.ExportMongoMetadata(ctx, mongo.Inspector{})
 		}

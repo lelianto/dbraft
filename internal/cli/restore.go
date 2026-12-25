@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -72,10 +73,10 @@ func runRestore(args []string) error {
 }
 
 func postgresDump(file *os.File) (io.ReadCloser, error) {
-	return nativeDump(file, "database.dump", "PGDMP")
+	return nativeDump(file, []string{"database.dump"}, "PGDMP")
 }
 
-func nativeDump(file *os.File, name string, magics ...string) (io.ReadCloser, error) {
+func nativeDump(file *os.File, names []string, magics ...string) (io.ReadCloser, error) {
 	const invalid = "archive does not contain the expected native database dump"
 	raw := bufio.NewReader(file)
 	if hasMagic(raw, magics) {
@@ -92,10 +93,9 @@ func nativeDump(file *os.File, name string, magics ...string) (io.ReadCloser, er
 	var dump *zip.File
 	var hasMetadata bool
 	for _, entry := range archive.File {
-		switch entry.Name {
-		case name:
+		if slices.Contains(names, entry.Name) {
 			dump = entry
-		case "provider-metadata.json":
+		} else if entry.Name == "provider-metadata.json" {
 			hasMetadata = true
 		}
 	}
@@ -127,8 +127,8 @@ func hasMagic(r *bufio.Reader, magics []string) bool {
 }
 
 type nativeArchive struct {
-	path, name string
-	magics     []string
+	path          string
+	names, magics []string
 }
 
 func (s nativeArchive) Export(ctx context.Context, out io.Writer) error {
@@ -137,7 +137,7 @@ func (s nativeArchive) Export(ctx context.Context, out io.Writer) error {
 		return err
 	}
 	defer f.Close()
-	dump, err := nativeDump(f, s.name, s.magics...)
+	dump, err := nativeDump(f, s.names, s.magics...)
 	if err != nil {
 		return err
 	}
@@ -164,10 +164,10 @@ func recoverNativeArchive(ctx context.Context, id, manifest, identity, output, e
 		return backup.Result{}, err
 	}
 	defer os.RemoveAll(dir)
-	archive := nativeArchive{path: filepath.Join(dir, "archive"), name: "database.dump", magics: []string{"PGDMP"}}
+	archive := nativeArchive{path: filepath.Join(dir, "archive"), names: []string{"database.dump"}, magics: []string{"PGDMP"}}
 	if engine == "mongo" {
 		// A gzip stream, or the mongodump archive magic number when compression is off.
-		archive.name, archive.magics = "database.archive.gz", []string{"\x1f\x8b\x08", "\x6d\xe2\x99\x81"}
+		archive.names, archive.magics = []string{"database.archive.gz", "database.archive"}, []string{"\x1f\x8b\x08", "\x6d\xe2\x99\x81"}
 	}
 	if _, err := recoverArchive(ctx, id, manifest, identity, archive.path); err != nil {
 		return backup.Result{}, err
