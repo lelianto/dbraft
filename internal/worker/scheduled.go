@@ -19,7 +19,7 @@ func recoverableExecution(rec Record) bool {
 // RunScheduled reserves the worker's normal execution slot and persists the
 // same upload boundary used for recoverable external deliveries.
 func (w *Worker) RunScheduled(at time.Time) {
-	id := "sched-" + at.UTC().Format("20060102T150405Z")
+	id := "sched-" + at.UTC().Format(slotLayout)
 	if !w.mu.TryLock() {
 		slog.Warn("Skipped scheduled backup while worker was busy", "execution", id)
 		return

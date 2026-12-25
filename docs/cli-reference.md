@@ -62,7 +62,7 @@ Use `-metadata` with `backup` or a named `remote-*` command to package the nativ
 
 The inventory is collected separately from the database snapshot. Match the hosted project ID to the database being backed up. The Supabase inventory covers descriptors. Auth users, Storage object contents, Edge Function source, webhook and cron settings, and provider secrets require separate procedures. MongoDB roles and Atlas cluster settings are outside this inventory.
 
-For these backups, pass a new `.zip` path to `restore-archive -output`, extract the ZIP to a private directory, and restore `database.dump` with `pg_restore` or `database.archive.gz` with `mongorestore`. The provider JSON is an inventory for recovery planning. Native restore does not apply it.
+For these backups, pass a new `.zip` path to `restore-archive -output`, extract the ZIP to a private directory, and restore `database.dump` with `pg_restore`, `database.archive.gz` with `mongorestore --gzip`, or an uncompressed `database.archive` with `mongorestore`. The provider JSON is an inventory for recovery planning. Native restore does not apply it.
 
 `check-config` accepts the same source names and defaults to a 10-second deadline. It checks for the dump tool (`pg_dump`, `mongodump`, `sqlite3`, or `mysqldump`/`mariadb-dump`), age, and rclone on `PATH`, reads the manifest key, tests the age recipient with empty input, and checks that rclone lists the configured remote. Database connectivity, remote access and write permissions, and archive recovery require a backup and restore drill.
 

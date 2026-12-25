@@ -234,9 +234,10 @@ export async function streamLocalArchive(path: string, dir: string) {
     path.endsWith(".archive") ? "database.archive" :
     path.endsWith(".db") ? "database.db" :
     path.endsWith(".sql") ? "database.sql" : "database.dump";
+  const suffix = header[0] === 0x1f && header[1] === 0x8b ? ".gz" : "";
   const stream = createReadStream(path);
   stream.once("close", () => {void rm(dir, {recursive: true, force: true}).catch(() => {});});
   return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, {headers: {"Content-Type": "application/octet-stream",
-    "Content-Disposition": `attachment; filename="${filename}"`,
+    "Content-Disposition": `attachment; filename="${filename}${suffix}"`,
     "Content-Length": String(size), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}});
 }

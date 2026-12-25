@@ -14,6 +14,8 @@ export DBRAFT_SQLITE_PATH=/srv/app/data.sqlite
 
 For a local export, `-output` is a new plaintext SQLite database file. For a worker, set `DBRAFT_SOURCE=sqlite`.
 
+SQLite snapshots use no compression by default. Use `-compression gzip` and optionally `-compression-level 1` through `9` to wrap the snapshot in GZIP. Use a `.db.gz` filename for a compressed local export. `restore-archive` automatically removes this envelope from an encrypted backup before you open it in SQLite. [Backup compression](configuration.md#compression)
+
 The snapshot includes tables, rows, indexes, views, triggers, and `sqlite_sequence`. A commit that lands after the snapshot point is not in that backup. Virtual tables need the same loadable extensions on the recovery host. `sqlite3` must be available on the backup host.
 
 ## Restore

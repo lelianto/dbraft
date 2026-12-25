@@ -74,8 +74,10 @@ test("authenticated management API scopes policies, histories, recovery and sche
           return send(res, 200, {scannedAt: "2026-01-01T00:00:00Z", scanned: 1, healthy: ["alpha"], issues: []});
         case "/manage/storage":
           return send(res, 200, db === "alpha"
-            ? {destination: "fixture-drive:backups/alpha", backend: "drive", backupBytes: 42_000_000, total: 100e9, used: 10e9, free: 90e9}
-            : {destination: "local:/backups/beta", backend: "local", backupBytes: 0, total: null, used: null, free: null});
+            ? {destination: "fixture-drive:backups/alpha", backend: "drive", backupBytes: 42_000_000, archiveBytes: 41_999_000,
+              manifestBytes: 1000, objectCount: 2, total: 100e9, used: 10e9, free: 90e9}
+            : {destination: "local:/backups/beta", backend: "local", backupBytes: 0, archiveBytes: 0,
+              manifestBytes: 0, objectCount: 0, total: null, used: null, free: null});
         case "/manage/retention":
           if (req.method !== "POST") return send(res, 405, {});
           return send(res, 200, {dryRun: true, candidates: [db], days: +searchParams.get("days"), minKeep: +searchParams.get("minKeep")});
@@ -312,7 +314,7 @@ server.listen(0, '127.0.0.1', () => console.log('127.0.0.1:' + server.address().
   }
 
   const inventory = "/api/manage?view=inventory";
-  for (const path of ["/", inventory, "/api/schedules", "/api/recovery", "/api/workflows", "/api/backup?id=trial"]) {
+  for (const path of ["/", inventory, "/api/schedules", "/api/recovery", "/api/workflows", "/api/backup?id=trial", "/api/storage-history?database=alpha"]) {
     const response = await call(path, undefined, {noAuth: true});
     assert.equal(response.status, 401);
     await response.arrayBuffer();
@@ -329,6 +331,25 @@ server.listen(0, '127.0.0.1', () => console.log('127.0.0.1:' + server.address().
   assert.equal(listed.connections[0].executionReady, true);
   assert.equal(listed.connections[0].managementReady, true);
   assert.equal(listed.connections[0].scheduleReady, true);
+  for (const id of databaseNames) {
+    const url = "/api/storage-history?database=" + id;
+    let data;
+    for (let attempt = 0; attempt < 20; attempt++) {
+      data = await expect(url + "&days=7&timezone=Asia%2FJakarta", 200);
+      if (data.series.length) break;
+      await delay(50);
+    }
+    assert.equal(data.database, id);
+    assert.equal(data.timezone, "Asia/Jakarta");
+    assert.equal(data.series.length, 1);
+    assert.ok(data.series[0].destination.endsWith("/" + id));
+    const [sample] = data.series[0].samples;
+    assert.equal(sample.objectCount, id === "alpha" ? 2 : 0);
+    assert.equal(sample.manifestBytes, id === "alpha" ? 1000 : 0);
+    assert.equal(sample.free, id === "alpha" ? 90e9 : null);
+    await expect(url + "&days=999", 400);
+  }
+  await expect("/api/storage-history?database=unknown", 404);
   assert.deepEqual(await expect("/api/workflows", 200), {connections: [], runs: []});
   await expect("/api/workflows", 403, {kind: "backup", source: "alpha"}, {origin: "https://untrusted.invalid"});
   await expect("/api/manage?view=history", 400);

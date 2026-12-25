@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -64,6 +65,9 @@ func (w *Worker) Management(token string, catalog Catalog) http.Handler {
 			data = map[string]bool{"drained": true}
 		case r.Method == "GET" && r.URL.Path == "/manage/history":
 			data, err = w.records(ctx)
+		case r.Method == "GET" && r.URL.Path == "/manage/calendar":
+			w.serveCalendar(ctx, rw, query)
+			return
 		case r.Method == "GET" && r.URL.Path == "/manage/alerts":
 			var records []Record
 			records, err = w.records(ctx)
@@ -213,30 +217,48 @@ func managementJSON(w http.ResponseWriter, status int, value any) {
 }
 
 func (w *Worker) records(ctx context.Context) ([]Record, error) {
-	entries, err := os.ReadDir(w.dir)
-	if err != nil {
-		return nil, err
-	}
 	records := make([]Record, 0)
-	for _, entry := range entries {
+	err := w.visitRecords(ctx, func(rec Record) { records = append(records, rec) })
+	slices.SortFunc(records, func(a, b Record) int { return cmp.Compare(a.ID, b.ID) })
+	return records, err
+}
+
+func (w *Worker) visitRecords(ctx context.Context, visit func(Record)) error {
+	dir, err := os.Open(w.dir)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	for {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return err
 		}
-		id, ok := strings.CutSuffix(entry.Name(), ".json")
-		if !ok || !idPattern.MatchString(id) || !entry.Type().IsRegular() {
-			continue
+		entries, err := dir.ReadDir(100)
+		if len(entries) == 0 && (err == nil || errors.Is(err, io.EOF)) {
+			return nil
 		}
-		data, err := os.ReadFile(filepath.Join(w.dir, entry.Name()))
 		if err != nil {
-			return nil, err
+			return err
 		}
-		var rec Record
-		if json.Unmarshal(data, &rec) == nil && rec.ID == id && !rec.Started.IsZero() &&
-			(rec.Status == "running" || rec.Status == "failed" || rec.Status == "succeeded") {
-			records = append(records, rec)
+		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			id, ok := strings.CutSuffix(entry.Name(), ".json")
+			if !ok || !idPattern.MatchString(id) || !entry.Type().IsRegular() {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(w.dir, entry.Name()))
+			if err != nil {
+				return err
+			}
+			var rec Record
+			if json.Unmarshal(data, &rec) == nil && rec.ID == id && !rec.Started.IsZero() &&
+				(rec.Status == "running" || rec.Status == "failed" || rec.Status == "succeeded") {
+				visit(rec)
+			}
 		}
 	}
-	return records, nil
 }
 
 type retentionPreview struct {

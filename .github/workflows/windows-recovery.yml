@@ -1,0 +1,39 @@
+name: Windows recovery
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore synthetic SQLite fixture with Windows PowerShell
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tools = Join-Path $env:RUNNER_TEMP 'dbraft-windows-recovery'
+          $null = New-Item -ItemType Directory -Path $tools
+          $packages = @{
+            age = @{
+              url = 'https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-windows-amd64.zip'
+              sha256 = '127128B0B996B289F83515CF623665C720260CBFBB3546FBF5954E5F50B7B45F'
+            }
+            sqlite = @{
+              url = 'https://sqlite.org/2026/sqlite-tools-win-x64-3550000.zip'
+              sha256 = 'DC37D68B0009281E489531DBD76B078161E5D002A08056EC4F79E6E31542EBFE'
+            }
+          }
+          foreach ($name in $packages.Keys) {
+            $zip = Join-Path $tools "$name.zip"
+            Invoke-WebRequest -UseBasicParsing -Uri $packages[$name].url -OutFile $zip
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -cne $packages[$name].sha256) {
+              throw "$name checksum mismatch."
+            }
+            Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $tools $name)
+          }
+          $env:Path = (Join-Path $tools 'age/age') + ';' + (Join-Path $tools 'sqlite') + ';' + $env:Path
+          & ./tests/windows-recovery.ps1
+          & ./tests/windows-recovery-mysql.ps1

@@ -77,6 +77,10 @@ func Run(ctx context.Context, src backup.Source, recipient, destination, name st
 
 // RunWithUploadCheck records the upload boundary before the first remote side effect.
 func RunWithUploadCheck(ctx context.Context, src backup.Source, recipient, destination, name string, beforeUpload func() error) (backup.Result, error) {
+	mode, err := compression.FromEnv()
+	if err != nil {
+		return backup.Result{}, err
+	}
 	if !recipientPattern.MatchString(recipient) {
 		return backup.Result{}, errors.New("native age public recipient required")
 	}
@@ -114,7 +118,11 @@ func RunWithUploadCheck(ctx context.Context, src backup.Source, recipient, desti
 		return backup.Result{}, fmt.Errorf("encrypted upload failed: %w", err)
 	}
 	result.Path = target
-	m := Manifest{Compression: result.Compression, Path: target, Bytes: result.Bytes, SHA256: result.SHA256}
+	m := Manifest{Path: target, Bytes: result.Bytes, SHA256: result.SHA256}
+	// Default archives keep the historical manifest shape for older recovery hosts.
+	if mode.Mode != compression.ModeDefault {
+		m.Compression = result.Compression
+	}
 	keys.prepare(&m)
 	workflow.Stage("verify")
 	if err := verifyBytes(ctx, m); err != nil {

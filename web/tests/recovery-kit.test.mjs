@@ -140,6 +140,7 @@ test("POST /api/recovery recovery-kit returns a verified offline ZIP, logs audit
   assert.match(zipText, /README-RECOVERY\.md/);
   assert.match(zipText, /manifest\.age\.json/);
   assert.match(zipText, /recovery-metadata\.json/);
+  assert.match(zipText, /Restore-DBRaft\.ps1/);
   assert.match(zipText, /SHA256SUMS\.txt/);
   assert.equal(zipText.includes("AGE-SECRET-KEY-"), false);
   assert.equal(zipText.includes(password), false);

@@ -8,7 +8,7 @@ import {managedConnections, managedEnabled, type ManagedConnection} from "./mana
 import {managedWorkerOrigin} from "./managed-worker";
 import {RequestError} from "./request-error";
 import {store} from "./store";
-import {forEachWorkspace} from "./workspace-context";
+import {forEachWorkspace, googleWorkspaces} from "./workspace-context";
 
 export const defaultQuotaWarningPercent = 80;
 export const defaultQuotaCriticalPercent = 95;
@@ -22,8 +22,11 @@ const isNative = (channel: unknown): channel is NativeChannel => typeof channel 
 // Channels the operator can choose, given the hosts approved for this deployment.
 function availableChannels(): AlertChannel[] {
   const hosts = allowedHosts();
-  const native = (Object.keys(nativeChannels) as NativeChannel[]).filter(channel => hosts.delete(nativeChannels[channel].host));
-  return hosts.size ? ["webhook", ...native] : native;
+  const native = (Object.keys(nativeChannels) as NativeChannel[]).filter(channel => {
+    const host = nativeChannels[channel].host;
+    return host !== undefined && hosts.delete(host);
+  });
+  return hosts.size && !googleWorkspaces() ? ["webhook", ...native, "gotify", "ntfy"] : native;
 }
 
 type Delivery = DeliveryResult & {at: string; kind: string};
@@ -52,12 +55,18 @@ function alertTarget(input: Record<string, unknown>): AlertTarget {
   const {channel = "webhook", webhook, bearer} = input;
   if (isNative(channel)) {
     const {label, host} = nativeChannels[channel];
-    if (!allowedHosts().has(host)) throw new RequestError(400, `Add ${host} to DBRAFT_ALERT_HOSTS to use ${label}.`);
+    const hosts = allowedHosts();
+    if (host && !hosts.has(host)) throw new RequestError(400, `Add ${host} to DBRAFT_ALERT_HOSTS to use ${label}.`);
+    let target: AlertTarget;
     try {
-      return nativeTarget(channel, input);
+      target = nativeTarget(channel, input);
     } catch (error) {
       throw new RequestError(400, (error as Error).message);
     }
+    if (!host && (googleWorkspaces() || !hosts.has(new URL(target.webhook).hostname))) {
+      throw new RequestError(400, `Use a ${label} server on a host approved for notifications in self-hosted mode.`);
+    }
+    return target;
   }
   if (channel !== "webhook") throw new RequestError(400, "Choose a supported notification channel.");
   let url: URL;
@@ -120,8 +129,14 @@ export async function sendNotification(connection: ManagedConnection, event: Ale
 
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-// Identifies where incidents were sent. Telegram chats share one bot URL.
-const destination = ({alerts}: ManagedConnection) => alerts?.chatId ? alerts.webhook + "#" + alerts.chatId : alerts?.webhook;
+// Identifies where incidents were sent, including recipients that share a delivery URL.
+function destination({alerts}: ManagedConnection) {
+  if (alerts?.channel === "ntfy") return [alerts.channel, alerts.webhook, alerts.topic];
+  if (alerts?.channel === "gotify" || alerts?.channel === "pushover") {
+    return [alerts.channel, alerts.webhook, alerts.appToken, alerts.userKey];
+  }
+  return alerts?.chatId ? alerts.webhook + "#" + alerts.chatId : alerts?.webhook;
+}
 
 function readSetting(connection: ManagedConnection, key: string): string | null {
   const root = dbraftEnv("MANAGEMENT_STATE_DIR");

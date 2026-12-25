@@ -89,10 +89,19 @@ globalThis.fetch = (url, options) => String(url) === "https://www.googleapis.com
   assert.deepEqual((await read(a)).connections.map(x => x.id), [alice]);
   assert.deepEqual((await read(b)).connections.map(x => x.id), [bob]);
   assert.equal((await readdir(join(state, "workspaces"))).length, 2);
+  const calendar = async token => {
+    const response = await request("/api/calendar", token);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("cache-control"), /no-store/);
+    return response.json();
+  };
+  assert.deepEqual((await calendar(a)).connections.map(item => item.id), [alice]);
+  assert.deepEqual((await calendar(b)).connections.map(item => item.id), [bob]);
   for (const [token, foreign, name] of [[a, bob, "Bob database"], [b, alice, "Alice database"]]) {
     assert.equal((await request("/api/connections", token, {action:"duplicate", id:foreign, name:"Copy"})).status, 404);
     assert.equal((await request("/api/connections", token, {action:"delete", id:foreign, confirmation:name})).status, 404);
     assert.equal((await request("/api/connections/native-schedule?database=" + foreign, token)).status, 404);
+    assert.equal((await request("/api/calendar?database=" + foreign, token)).status, 404);
     assert.equal((await request("/api/connections/operations?database=" + foreign, token, {action:"restore"})).status, 404);
     assert.equal((await request("/api/connections/storage?database=" + foreign, token)).status, 404);
     assert.equal((await request("/api/manage?database=" + foreign, token)).status, 404);

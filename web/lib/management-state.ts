@@ -4,8 +4,6 @@ import {Database, RequestError} from "./databases";
 import {workerManagement} from "./management-http";
 import {store} from "./store";
 
-export type RetentionTiers = {daily: number; weekly: number; monthly: number; yearly: number; timezone: string};
-export type Policy = {days: number; minKeep: number; configured: boolean; gfs?: RetentionTiers};
 type Execution = {ID: string; Status: string; Started: string; Finished: string};
 const historyPageSize = 20;
 export const maxHistoryPage = 100_000;
@@ -13,71 +11,6 @@ export const maxHistoryPage = 100_000;
 function stateDir(db: Database) {
   if (!db.stateDir) throw new RequestError(503, "State directory not configured");
   return db.stateDir;
-}
-
-export function policy(db: Database): Policy {
-  const sqlite = store(stateDir(db));
-  try {
-    const row = sqlite.prepare("SELECT value FROM settings WHERE key='retention'").get();
-    return row ? JSON.parse(String(row.value)) : {days: 30, minKeep: 2, configured: false};
-  } finally {
-    sqlite.close();
-  }
-}
-
-// The worker enforces the same limits.
-const maxTierKeep = {daily: 366, weekly: 260, monthly: 120, yearly: 50};
-
-// The worker loads zones by exact IANA name, while Intl also accepts offsets and other letter cases.
-function ianaZone(name: unknown): name is string {
-  if (typeof name !== "string") return false;
-  if (name === "UTC") return true;
-  if (!/^[A-Z][A-Za-z0-9_+-]*(?:\/[A-Z][A-Za-z0-9_+-]*){1,2}$/.test(name)) return false;
-  try {
-    new Intl.DateTimeFormat("en", {timeZone: name});
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function parseTiers(input: unknown): RetentionTiers {
-  if (!input || typeof input !== "object") throw new RequestError(400, "Invalid retention tiers");
-  const {timezone, ...values} = input as Record<string, unknown>;
-  const counts = Object.entries(maxTierKeep).map(([name, limit]) => {
-    const count = values[name];
-    if (typeof count !== "number" || !Number.isInteger(count) || count < 0 || count > limit) {
-      throw new RequestError(400, `Set ${name} copies between 0 and ${limit}.`);
-    }
-    return count;
-  });
-  if (!counts.some(Boolean)) throw new RequestError(400, "Keep at least one daily, weekly, monthly, or yearly copy.");
-  if (!ianaZone(timezone)) throw new RequestError(400, "Enter an IANA timezone, such as Asia/Jakarta.");
-  const [daily, weekly, monthly, yearly] = counts;
-  return {daily, weekly, monthly, yearly, timezone};
-}
-
-export function policyQuery({days, minKeep, gfs}: Policy) {
-  return new URLSearchParams({days: String(days), minKeep: String(minKeep),
-    ...(gfs && {daily: String(gfs.daily), weekly: String(gfs.weekly), monthly: String(gfs.monthly), yearly: String(gfs.yearly), timezone: gfs.timezone})});
-}
-
-// Omitting tiers keeps the saved ones, so a client that predates them cannot weaken the policy. Null removes them.
-export function savePolicy(db: Database, days: unknown, minKeep: unknown, tiers?: unknown): Policy {
-  if (typeof days !== "number" || !Number.isInteger(days) || days < 1 || days > 3650 ||
-      typeof minKeep !== "number" || !Number.isInteger(minKeep) || minKeep < 2 || minKeep > 1000) {
-    throw new RequestError(400, "Invalid policy");
-  }
-  const gfs = tiers === undefined ? policy(db).gfs : tiers === null ? undefined : parseTiers(tiers);
-  const saved = {days, minKeep, configured: true, gfs};
-  const sqlite = store(stateDir(db));
-  try {
-    sqlite.prepare("INSERT INTO settings(key,value) VALUES('retention',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-      .run(JSON.stringify(saved));
-    return saved;
-  } finally {
-    sqlite.close();
-  }
 }
 
 async function records(db: Database): Promise<Execution[]> {

@@ -87,7 +87,7 @@ func TestNativeMongoArchiveAcceptsPlainAndGzip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		dump, err := nativeDump(file, "database.archive.gz", "\x1f\x8b\x08", "\x6d\xe2\x99\x81")
+		dump, err := nativeDump(file, []string{"database.archive.gz"}, "\x1f\x8b\x08", "\x6d\xe2\x99\x81")
 		if (err == nil) != valid {
 			t.Fatalf("%q: %v", content, err)
 		}

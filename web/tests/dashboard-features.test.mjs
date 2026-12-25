@@ -10,6 +10,7 @@ import {once} from "node:events";
 import {setTimeout as delay} from "node:timers/promises";
 import test from "node:test";
 import {promisify} from "node:util";
+import {gunzipSync} from "node:zlib";
 
 const execFile = promisify(execFileCb);
 
@@ -253,7 +254,7 @@ async function startRealPostgres(t) {
 
 test("real Postgres + real dbraft: manifest keyring rotation, age recipient rotation, restore, retention delete, and storage detach", {timeout: 120_000}, async t => {
   const pg = await startRealPostgres(t);
-  const {remoteDir, request} = await startDashboard(t);
+  const {remoteDir, request} = await startDashboard(t, {DBRAFT_COMPRESSION: "gzip", DBRAFT_COMPRESSION_LEVEL: "1"});
 
   // Enroll real source and empty target Postgres connections over verified TLS
   const srcRes = await request("/api/connections", {action: "create", provider: "postgres", name: "Real Source PG", connectionURL: pg.srcURL, ca: pg.ca});
@@ -298,12 +299,14 @@ test("real Postgres + real dbraft: manifest keyring rotation, age recipient rota
   assert.equal(v1.status, 200, await v1.clone().text());
   const v1Body = await v1.json();
   assert.equal(v1Body.manifest.Version, 1);
+  assert.deepEqual(v1Body.manifest.Compression, {algorithm: "gzip", level: 1, native: true});
 
   const v2 = await request(`/api/recovery?database=${src.id}`, {action: "verify", id: "rot-b2"});
   assert.equal(v2.status, 200, await v2.clone().text());
   const v2Body = await v2.json();
   assert.equal(v2Body.manifest.Version, 2);
   assert.equal(v2Body.manifest.KeyID, "k2");
+  assert.deepEqual(v2Body.manifest.Compression, v1Body.manifest.Compression);
 
   // Downloading rot-b2 with old age1 fails closed (422); with age2 succeeds with PGDMP!
   const wrongKeyDl = await request(`/api/connections/operations?database=${src.id}`, {action: "download", id: "rot-b2", identity: age1.identity});
@@ -345,7 +348,7 @@ test("real Postgres + real dbraft: manifest keyring rotation, age recipient rota
 });
 
 test("real SQLite + real dbraft: enroll, local export, encrypted backup, verify, empty-target restore, and reject populated target", {timeout: 60_000}, async t => {
-  const {dir, remoteDir, request} = await startDashboard(t);
+  const {dir, remoteDir, request} = await startDashboard(t, {DBRAFT_COMPRESSION: "gzip", DBRAFT_COMPRESSION_LEVEL: "9"});
   const srcPath = join(dir, "orders-src.db");
   const dstPath = join(dir, "orders-dst.db");
   await execFile("sqlite3", [srcPath, "CREATE TABLE orders (id INTEGER PRIMARY KEY, name TEXT NOT NULL); INSERT INTO orders VALUES (1, 'sqlite-alpha'), (2, 'sqlite-beta');"]);
@@ -374,7 +377,8 @@ test("real SQLite + real dbraft: enroll, local export, encrypted backup, verify,
   const exp = await request(`/api/connections/operations?database=${src.id}`, {action: "export"});
   assert.equal(exp.status, 200, await exp.clone().text());
   const expBuf = Buffer.from(await exp.arrayBuffer());
-  assert.equal(expBuf.subarray(0, 15).toString("ascii"), "SQLite format 3");
+  assert.match(exp.headers.get("content-disposition"), /database\.db\.gz/);
+  assert.equal(gunzipSync(expBuf).subarray(0, 15).toString("ascii"), "SQLite format 3");
 
   // Configure real age + local rclone storage, take encrypted backup, and verify manifest
   const age = await (await request(`/api/connections/storage?database=${src.id}`, {action: "generate-identity"})).json();
@@ -401,6 +405,7 @@ test("real SQLite + real dbraft: enroll, local export, encrypted backup, verify,
 
   const ver = await request(`/api/recovery?database=${src.id}`, {action: "verify", id: "sqlite-b1"});
   assert.equal(ver.status, 200, await ver.clone().text());
+  assert.deepEqual((await ver.json()).manifest.Compression, {algorithm: "gzip", level: 9, outer: true});
 
   // Restore into empty SQLite target and verify real rows via sqlite3
   const res = await request(`/api/connections/operations?database=${src.id}`, {
@@ -582,6 +587,17 @@ test("real SQLite + real dbraft serve: 6-field cron schedule with Asia/Jakarta t
   });
   assert.equal(st.status, 200, await st.clone().text());
 
+  const scheduleURL = `/api/connections/native-schedule?database=${conn.id}`;
+  assert.equal((await request(scheduleURL, {kind: "preset", preset: "weekly", time: "02:30", day: "MON-FRI", timezone: "Asia/Jakarta"})).status, 400);
+  assert.equal((await request(scheduleURL, {kind: "preset", preset: "hourly", expression: "0 * * * *", timezone: "UTC"})).status, 400);
+  assert.equal((await request(scheduleURL, {kind: "cron", preset: "hourly", expression: "0 * * * *", timezone: "UTC"})).status, 400);
+  const preset = await request(scheduleURL, {kind: "preset", preset: "daily", time: "02:30", timezone: "Asia/Jakarta"});
+  assert.equal(preset.status, 200, await preset.clone().text());
+  const savedPreset = await (await request(scheduleURL)).json();
+  assert.deepEqual(savedPreset.schedule, {kind: "cron", expression: "30 2 * * *", timezone: "Asia/Jakarta", preset: {name: "daily", time: "02:30"}});
+  assert.equal(savedPreset.nextRuns.length, 3);
+  for (const run of savedPreset.nextRuns) assert.match(run, /T02:30:00\+07:00$/);
+
   const sched = await request(`/api/connections/native-schedule?database=${conn.id}`, {
     kind: "cron", expression: "*/3 * * * * *", timezone: "Asia/Jakarta",
   });
@@ -597,9 +613,17 @@ test("real SQLite + real dbraft serve: 6-field cron schedule with Asia/Jakarta t
   }
   assert.ok(firedId, "expected a real cron-triggered local_schedule backup to succeed");
 
-  // Disable cron schedule cleanly
-  const off = await request(`/api/connections/native-schedule?database=${conn.id}`, {kind: "off"});
-  assert.equal(off.status, 200);
+  // A new cron tick may start after the completed run appeared in history.
+  // The worker refuses to stop during a backup, so retry only its busy response.
+  let off = await request(scheduleURL, {kind: "off"});
+  const stopDeadline = Date.now() + 15_000;
+  while (off.status === 409 && Date.now() < stopDeadline &&
+      (await off.clone().json()).error === "The worker is busy. Retry after the backup completes.") {
+    await off.body?.cancel();
+    await delay(200);
+    off = await request(scheduleURL, {kind: "off"});
+  }
+  assert.equal(off.status, 200, await off.clone().text());
   assert.equal((await off.json()).schedule, null);
 
   // Verify the cron-created encrypted backup manifest and ciphertext

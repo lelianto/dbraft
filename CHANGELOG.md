@@ -4,7 +4,11 @@
 
 - Added link previews with a title, description, and image for the landing page and changelog.
 - Added Discord, Slack, and Telegram alerts to personal Google workspaces. Operators approve each service with `DBRAFT_ALERT_HOSTS`, and other webhook hosts stay unavailable in this mode.
-- Added `DBRAFT_COMPRESSION` and `DBRAFT_COMPRESSION_LEVEL`, with matching flags, to choose gzip or no compression for each database engine. Defaults keep the existing archive formats. New signed manifests record the compression, and v0.5.0 and earlier reject them, so upgrade every host that verifies or restores backups first.
+- Added `DBRAFT_COMPRESSION` and `DBRAFT_COMPRESSION_LEVEL`, with matching flags, to choose gzip or no compression for each database engine. Defaults keep the existing archive formats. Signed manifests record explicitly selected compression. Update recovery hosts before enabling an explicit mode.
+- Added schedule presets and a timezone-aware backup calendar.
+- Added versioned workspace retention templates and storage usage history.
+- Added Gotify, Pushover, and ntfy alert destinations.
+- Added an offline PowerShell helper to the Recovery Kit.
 
 ## v0.5.0 (2026-12-25)
 

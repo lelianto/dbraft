@@ -9,10 +9,10 @@ import {DriveFolderLink} from "./drive-folder-link";
 import {DashboardEmptyState} from "./dashboard-empty-state";
 import {dashboardRequest, databaseURL, primaryButton, secondaryButton} from "../lib/dashboard-client";
 
-export function Recovery({database}: {database: string}) {
+export function Recovery({database, initialID = ""}: {database: string; initialID?: string}) {
   const url = databaseURL("/api/recovery", database);
   const [items, setItems] = useState<string[]>();
-  const [id, setID] = useState("");
+  const [id, setID] = useState(initialID);
   const [manifest, setManifest] = useState<object>();
   const [directLink, setDirectLink] = useState<{url: string; artifact: "manifest" | "encrypted-archive"; expiresAt: string; maxDownloads: number}>();
   const [busy, setBusy] = useState("");

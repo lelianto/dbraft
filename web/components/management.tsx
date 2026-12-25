@@ -7,9 +7,11 @@ import {Card} from "./ui/card";
 import {Pagination} from "./ui/pagination";
 import {dangerButton, dashboardRequest, databaseURL, field, primaryButton, secondaryButton} from "../lib/dashboard-client";
 import type {ConnectionHealth, HealthStatus, HealthSummaryResponse} from "../lib/health-summary";
-import type {Policy, RetentionTiers} from "../lib/management-state";
+import type {Policy, RetentionPolicyHistory, RetentionTiers} from "../lib/retention-state";
 import type {StorageUsage} from "../lib/storage-usage";
 import {storageProviderName} from "../lib/storage-label";
+import {StorageHistoryCard} from "./storage-history";
+import {retentionDescription, RetentionFields, RetentionTemplates} from "./retention-templates";
 
 type Execution = {ID: string; Status: string; Started: string; Finished: string};
 type History = {
@@ -28,9 +30,7 @@ type AuditItem = {id: number; timestamp: string; actor: string; action: string; 
 type AuditPage = {items: AuditItem[]; total: number; page: number; pageSize: number; pageCount: number};
 type Plan = {candidates: string[]; unverified: string[]; verifiedCount: number; kept?: {id: string; created: string; reasons: string[]}[]};
 const tierNames = ["daily", "weekly", "monthly", "yearly"] as const;
-const tierLimits = {daily: 366, weekly: 260, monthly: 120, yearly: 50};
 const reasonNames: Record<string, string> = {minimum: "Minimum copies", recent: "Within age limit", daily: "Daily", weekly: "Weekly", monthly: "Monthly", yearly: "Yearly"};
-const defaultTiers = (): RetentionTiers => ({daily: 7, weekly: 4, monthly: 12, yearly: 3, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"});
 const sizeNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 1});
 function size(bytes: number) {
   const units = ["B", "KB", "MB", "GB", "TB", "PB"];
@@ -108,6 +108,9 @@ export function Management({database, view, historyVersion}: {
   const [days, setDays] = useState(30);
   const [keep, setKeep] = useState(2);
   const [tiers, setTiers] = useState<RetentionTiers>();
+  const [replaceTemplate, setReplaceTemplate] = useState(false);
+  const [policyHistory, setPolicyHistory] = useState<RetentionPolicyHistory>();
+  const [policyHistoryUnavailable, setPolicyHistoryUnavailable] = useState(false);
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [plan, setPlan] = useState<Plan>();
@@ -126,6 +129,15 @@ export function Management({database, view, historyVersion}: {
     }).catch(error => {if (current) setMessage(error.message);});
     return () => {current = false;};
   }, [overview, url]);
+
+  useEffect(() => {
+    if (overview) return;
+    let current = true;
+    dashboardRequest<{items: RetentionPolicyHistory}>(url + "&view=retention-policy-history").then(({items}) => {
+      if (current) {setPolicyHistory(items); setPolicyHistoryUnavailable(false);}
+    }).catch(() => {if (current) setPolicyHistoryUnavailable(true);});
+    return () => {current = false;};
+  }, [historyRefresh, overview, url]);
 
   useEffect(() => {
     if (!overview) return;
@@ -262,14 +274,26 @@ export function Management({database, view, historyVersion}: {
     setMessage("");
     setPlan(undefined);
     try {
-      await dashboardRequest(url, {action: "retention-policy", days, minKeep: keep, gfs: tiers ?? null});
-      setPolicy({days, minKeep: keep, configured: true, gfs: tiers});
+      await dashboardRequest(url, {action: "retention-policy", days, minKeep: keep, gfs: tiers ?? null, replace: replaceTemplate});
+      acceptPolicy({days, minKeep: keep, configured: true, gfs: tiers});
       toast.success("Retention policy saved");
     } catch (error) {
       setMessage((error as Error).message);
     } finally {
       setBusy("");
     }
+  }
+
+  function acceptPolicy(saved: Policy) {
+    setPolicy(saved);
+    setDays(saved.days);
+    setKeep(saved.minKeep);
+    setTiers(saved.gfs);
+    setReplaceTemplate(false);
+    setPlan(undefined);
+    setSelected([]);
+    setConfirmation("");
+    setHistoryRefresh(value => value + 1);
   }
 
   async function dryRun() {
@@ -428,6 +452,7 @@ export function Management({database, view, historyVersion}: {
             </>}
         </div>
       </section>
+      <StorageHistoryCard database={database} refresh={historyRefresh} size={size}/>
       <div className="overview-content">
         <Card className="history-panel p-0 sm:p-0">
           <div className="panel-header">
@@ -530,34 +555,16 @@ export function Management({database, view, historyVersion}: {
     [...tierNames, "timezone" as const].some(name => policy?.gfs?.[name] !== tiers?.[name]);
   return <Card className="space-y-5">
       <h2 className="text-lg font-semibold">Backup policy</h2>
+      {policy?.template && <p>Applied template <strong>{policy.template.name}</strong> (v{policy.template.version})</p>}
       <form className="flex flex-wrap items-end gap-3" onSubmit={save}>
-        <label className="grid gap-1">Days to keep
-          <input className={field + " w-36"} type="number" min={1} max={3650} required
-            value={days || ""} disabled={!!busy || !policy} onChange={event => setDays(Number(event.target.value))}/>
-        </label>
-        <label className="grid gap-1">Minimum verified copies
-          <input className={field + " w-36"} type="number" min={2} max={1000} required
-            value={keep || ""} disabled={!!busy || !policy} onChange={event => setKeep(Number(event.target.value))}/>
-        </label>
-        <label className="inline-flex w-full items-center gap-2">
-          <input type="checkbox" checked={!!tiers} disabled={!!busy || !policy}
-            onChange={event => setTiers(event.target.checked ? policy?.gfs ?? defaultTiers() : undefined)}/>
-          Keep daily, weekly, monthly, and yearly copies
-        </label>
-        {tiers && <>
-          <p id="gfs-help" className="w-full text-sm text-raft-muted">Each count keeps the newest verified backup from that many recent periods, even past the age limit.</p>
-          {tierNames.map(name => <label className="grid gap-1" key={name}>{reasonNames[name]} copies
-            <input className={field + " w-28"} name={"gfs-" + name} type="number" min={0} max={tierLimits[name]} required aria-describedby="gfs-help"
-              value={Number.isNaN(tiers[name]) ? "" : tiers[name]} disabled={!!busy}
-              onChange={event => setTiers({...tiers, [name]: event.target.valueAsNumber})}/>
-          </label>)}
-          <label className="grid gap-1">Tier timezone
-            <input className={field + " w-52"} name="gfs-timezone" required maxLength={100} placeholder="Asia/Jakarta"
-              value={tiers.timezone} disabled={!!busy} onChange={event => setTiers({...tiers, timezone: event.target.value.trim()})}/>
-          </label>
-        </>}
+        <RetentionFields value={{days, minKeep: keep, gfs: tiers}} disabled={!!busy || !policy}
+          savedTiers={policy?.gfs} onChange={value => {setDays(value.days); setKeep(value.minKeep); setTiers(value.gfs);}}/>
+        {policy?.template && dirty && <label className="inline-flex w-full items-center gap-2">
+          <input type="checkbox" checked={replaceTemplate} disabled={!!busy} onChange={event => setReplaceTemplate(event.target.checked)}/>
+          Replace the applied template with this manual policy
+        </label>}
         <div className="flex flex-wrap gap-3">
-          <button className={primaryButton} disabled={!!busy || !policy || (!dirty && policy.configured)}>Save policy</button>
+          <button className={primaryButton} disabled={!!busy || !policy || (!dirty && policy.configured) || (!!policy.template && !replaceTemplate)}>Save policy</button>
           <button type="button" className={secondaryButton} disabled={!!busy || !policy || dirty} onClick={dryRun}>
             Preview retention
           </button>
@@ -590,5 +597,15 @@ export function Management({database, view, historyVersion}: {
           <ul>{plan.unverified.map(id => <li className="break-all" key={id}>{id}</li>)}</ul>
         </div>}
       </div>}
+      <RetentionTemplates url={url} policy={policy} disabled={!!busy} setBusy={setBusy} onApply={acceptPolicy}/>
+      <details className="space-y-2 border-t border-raft-line pt-4">
+        <summary className="cursor-pointer font-semibold">Connection policy history</summary>
+        {policyHistoryUnavailable ? <p>Policy history is unavailable.</p> :
+          policyHistory?.length ? <ul className="space-y-2">{policyHistory.map(({at, policy}, index) => <li key={at + "-" + index}>
+            <p>{policy.template ? `${policy.template.name} (v${policy.template.version})` : "Manual policy"}
+              {" · "}<time dateTime={at}>{timestamp(at)}</time></p>
+            <p className="text-sm text-raft-muted">{retentionDescription(policy)}</p>
+          </li>)}</ul> : <p>{policyHistory ? "No policy changes recorded." : "Loading policy history…"}</p>}
+      </details>
     </Card>;
 }
