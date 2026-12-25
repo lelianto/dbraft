@@ -6,6 +6,18 @@ Use Node 22.13 or later. From `web`, run `npm ci` and `npm run dev`. Set `DBRAFT
 
 Set `DBRAFT_PUBLIC_LANDING=1` to serve the open-source project landing page at `/`. The dashboard moves to `/dashboard` and keeps its authentication requirement. With a Google sign-in gateway, allow visitors to reach the landing page, `/changelog`, the files under `/brand/`, and Next.js static assets. Require a Google operator session on `/dashboard` and the dashboard APIs, then forward the application credential over the private upstream connection.
 
+Shared links to the landing page and `/changelog` show a preview card. Crawlers must be able to read `robots.txt` rules that allow those pages. oauth2-proxy answers `/robots.txt` itself with `Disallow: /`, which stops crawlers that follow it from loading the preview and keeps the site out of search results. Answer that path before oauth2-proxy, for example in the Caddy site block:
+
+```caddyfile
+handle /robots.txt {
+	respond "User-agent: *
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /oauth2/
+"
+}
+```
+
 The release history at `/changelog` is public in every mode, including when the landing page is off. It is rendered from `CHANGELOG.md` when the dashboard is built and contains no workspace data, so build the dashboard from a full checkout.
 
 ## Personal Google workspaces
