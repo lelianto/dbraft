@@ -9,7 +9,7 @@ Copy the block into a terminal from any directory. Use the tag shown on the [lat
 ```sh
 (
   set -eu
-  version=v0.3.0
+  version=v0.5.0
   install_dir=${DBRAFT_INSTALL_DIR:-"$HOME/.local/bin"}
   mkdir -p "$install_dir"
   install_dir=$(cd "$install_dir" && pwd)
