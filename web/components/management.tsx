@@ -7,7 +7,7 @@ import {Card} from "./ui/card";
 import {Pagination} from "./ui/pagination";
 import {dangerButton, dashboardRequest, databaseURL, field, primaryButton, secondaryButton} from "../lib/dashboard-client";
 import type {ConnectionHealth, HealthStatus, HealthSummaryResponse} from "../lib/health-summary";
-import type {Policy} from "../lib/management-state";
+import type {Policy, RetentionTiers} from "../lib/management-state";
 import type {StorageUsage} from "../lib/storage-usage";
 import {storageProviderName} from "../lib/storage-label";
 
@@ -26,7 +26,11 @@ type IntegrityReport = {destination?: string; scannedAt?: string; scanned?: numb
 type IntegrityState = {available: boolean; report: IntegrityReport | null};
 type AuditItem = {id: number; timestamp: string; actor: string; action: string; resource: string; outcome?: "success" | "denied" | "error"; detail: string};
 type AuditPage = {items: AuditItem[]; total: number; page: number; pageSize: number; pageCount: number};
-type Plan = {candidates: string[]; unverified: string[]; verifiedCount: number};
+type Plan = {candidates: string[]; unverified: string[]; verifiedCount: number; kept?: {id: string; created: string; reasons: string[]}[]};
+const tierNames = ["daily", "weekly", "monthly", "yearly"] as const;
+const tierLimits = {daily: 366, weekly: 260, monthly: 120, yearly: 50};
+const reasonNames: Record<string, string> = {minimum: "Minimum copies", recent: "Within age limit", daily: "Daily", weekly: "Weekly", monthly: "Monthly", yearly: "Yearly"};
+const defaultTiers = (): RetentionTiers => ({daily: 7, weekly: 4, monthly: 12, yearly: 3, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"});
 const sizeNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 1});
 function size(bytes: number) {
   const units = ["B", "KB", "MB", "GB", "TB", "PB"];
@@ -103,6 +107,7 @@ export function Management({database, view, historyVersion}: {
   const [policy, setPolicy] = useState<Policy>();
   const [days, setDays] = useState(30);
   const [keep, setKeep] = useState(2);
+  const [tiers, setTiers] = useState<RetentionTiers>();
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [plan, setPlan] = useState<Plan>();
@@ -117,6 +122,7 @@ export function Management({database, view, historyVersion}: {
       setPolicy(p);
       setDays(p.days);
       setKeep(p.minKeep);
+      setTiers(p.gfs);
     }).catch(error => {if (current) setMessage(error.message);});
     return () => {current = false;};
   }, [overview, url]);
@@ -256,8 +262,8 @@ export function Management({database, view, historyVersion}: {
     setMessage("");
     setPlan(undefined);
     try {
-      await dashboardRequest(url, {action: "retention-policy", days, minKeep: keep});
-      setPolicy({days, minKeep: keep, configured: true});
+      await dashboardRequest(url, {action: "retention-policy", days, minKeep: keep, gfs: tiers ?? null});
+      setPolicy({days, minKeep: keep, configured: true, gfs: tiers});
       toast.success("Retention policy saved");
     } catch (error) {
       setMessage((error as Error).message);
@@ -520,7 +526,8 @@ export function Management({database, view, historyVersion}: {
     </div>;
   }
 
-  const dirty = policy?.days !== days || policy?.minKeep !== keep;
+  const dirty = policy?.days !== days || policy?.minKeep !== keep ||
+    [...tierNames, "timezone" as const].some(name => policy?.gfs?.[name] !== tiers?.[name]);
   return <Card className="space-y-5">
       <h2 className="text-lg font-semibold">Backup policy</h2>
       <form className="flex flex-wrap items-end gap-3" onSubmit={save}>
@@ -532,10 +539,29 @@ export function Management({database, view, historyVersion}: {
           <input className={field + " w-36"} type="number" min={2} max={1000} required
             value={keep || ""} disabled={!!busy || !policy} onChange={event => setKeep(Number(event.target.value))}/>
         </label>
-        <button className={primaryButton} disabled={!!busy || !policy || (!dirty && policy.configured)}>Save policy</button>
-        <button type="button" className={secondaryButton} disabled={!!busy || !policy || dirty} onClick={dryRun}>
-          Preview retention
-        </button>
+        <label className="inline-flex w-full items-center gap-2">
+          <input type="checkbox" checked={!!tiers} disabled={!!busy || !policy}
+            onChange={event => setTiers(event.target.checked ? policy?.gfs ?? defaultTiers() : undefined)}/>
+          Keep daily, weekly, monthly, and yearly copies
+        </label>
+        {tiers && <>
+          <p id="gfs-help" className="w-full text-sm text-raft-muted">Each count keeps the newest verified backup from that many recent periods, even past the age limit.</p>
+          {tierNames.map(name => <label className="grid gap-1" key={name}>{reasonNames[name]} copies
+            <input className={field + " w-28"} name={"gfs-" + name} type="number" min={0} max={tierLimits[name]} required aria-describedby="gfs-help"
+              value={Number.isNaN(tiers[name]) ? "" : tiers[name]} disabled={!!busy}
+              onChange={event => setTiers({...tiers, [name]: event.target.valueAsNumber})}/>
+          </label>)}
+          <label className="grid gap-1">Tier timezone
+            <input className={field + " w-52"} name="gfs-timezone" required maxLength={100} placeholder="Asia/Jakarta"
+              value={tiers.timezone} disabled={!!busy} onChange={event => setTiers({...tiers, timezone: event.target.value.trim()})}/>
+          </label>
+        </>}
+        <div className="flex flex-wrap gap-3">
+          <button className={primaryButton} disabled={!!busy || !policy || (!dirty && policy.configured)}>Save policy</button>
+          <button type="button" className={secondaryButton} disabled={!!busy || !policy || dirty} onClick={dryRun}>
+            Preview retention
+          </button>
+        </div>
       </form>
       <div aria-live="polite">{(busy || message) && <p className="notice">{busy || message}</p>}</div>
       {plan && <div className="notice space-y-2">
@@ -553,6 +579,12 @@ export function Management({database, view, historyVersion}: {
             <button className={dangerButton} disabled={!!busy || dirty || confirmation !== "DELETE"}>Delete selected backups</button>
           </div>}
         </form>}
+        {!!plan.kept?.length && <div>
+          <h3 id="kept-backups" className="font-semibold">Kept backups</h3>
+          <ul aria-labelledby="kept-backups">{plan.kept.map(item => <li className="break-all" key={item.id}>
+            {item.id} <span className="text-sm text-raft-muted">{timestamp(item.created)} · {item.reasons.map(reason => reasonNames[reason] ?? reason).join(", ")}</span>
+          </li>)}</ul>
+        </div>}
         {plan.unverified.length > 0 && <div>
           <h3 className="font-semibold">Unverified backups kept</h3>
           <ul>{plan.unverified.map(id => <li className="break-all" key={id}>{id}</li>)}</ul>

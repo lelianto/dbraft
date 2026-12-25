@@ -38,7 +38,7 @@ export type AuditQueryResult = {
 
 const sensitivePattern = /(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?):\/\/\S+|AGE-SECRET-KEY-\S+|(?:Bearer|Basic)\s+\S+|(?:password|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)=\S+/gi;
 
-function sanitize(value: string, maxLength: number) {
+export function sanitize(value: string, maxLength: number) {
   return value.replace(sensitivePattern, "[redacted]").replace(/[\p{Cc}]/gu, " ").trim().slice(0, maxLength);
 }
 

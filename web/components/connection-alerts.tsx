@@ -2,20 +2,29 @@
 
 import {FormEvent, useEffect, useState} from "react";
 import {Card} from "./ui/card";
+import {Picker} from "./ui/controls";
+import {nativeChannels, type AlertChannel} from "../lib/alert-channels";
 import {dashboardRequest, databaseURL, field, primaryButton, secondaryButton} from "../lib/dashboard-client";
 
 type Settings = {
   enabled: boolean;
+  channels: AlertChannel[];
   configured: boolean;
+  channel?: AlertChannel;
   host?: string;
   maxAgeSeconds?: number;
   quotaWarningPercent?: number;
   quotaCriticalPercent?: number;
+  lastDelivery?: {at: string; delivered: boolean; status: number; attempts: number};
 };
+
+const channelName = (channel: AlertChannel) => channel === "webhook" ? "Webhook" : nativeChannels[channel].label;
 
 export function ConnectionAlerts({database}: {database: string}) {
   const url = databaseURL("/api/connections/notifications", database);
   const [settings, setSettings] = useState<Settings>();
+  const [picked, setPicked] = useState<AlertChannel>();
+  const [saves, setSaves] = useState(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
@@ -28,18 +37,22 @@ export function ConnectionAlerts({database}: {database: string}) {
     return () => {current = false;};
   }, [url]);
 
+  const channel = picked ?? settings?.channel ?? settings?.channels[0] ?? "webhook";
+
   async function update(payload: object, success: string) {
     setBusy(true);
     setFailed(false);
     setMessage("");
     try {
       const response = await dashboardRequest<Settings | {delivered: boolean}>(url, payload);
-      if ("enabled" in response) setSettings(response);
+      setSettings("enabled" in response ? response : await dashboardRequest<Settings>(url));
       setMessage(success);
       return true;
     } catch (error) {
       setFailed(true);
       setMessage((error as Error).message);
+      // Show the recorded delivery attempt.
+      await dashboardRequest<Settings>(url).then(setSettings, () => {});
       return false;
     } finally {
       setBusy(false);
@@ -48,37 +61,54 @@ export function ConnectionAlerts({database}: {database: string}) {
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = event.currentTarget;
-    const data = new FormData(form);
+    const data = new FormData(event.currentTarget);
     const age = data.get("maxAge");
     const warn = data.get("quotaWarningPercent");
     const crit = data.get("quotaCriticalPercent");
     void update({
       action: "save",
-      webhook: data.get("webhook"),
-      bearer: data.get("bearer"),
+      channel,
+      ...(channel === "telegram" ? {botToken: data.get("botToken"), chatId: data.get("chatId")} : {webhook: data.get("webhook")}),
+      ...(channel === "webhook" && {bearer: data.get("bearer")}),
       maxAgeSeconds: age ? Number(age) * 60 : undefined,
       quotaWarningPercent: warn ? Number(warn) : undefined,
       quotaCriticalPercent: crit ? Number(crit) : undefined,
     }, "Notification settings saved.").then(ok => {
-      if (ok) form.reset();
+      // Remount to clear the secrets. A form reset would also revert the selected channel.
+      if (ok) setSaves(count => count + 1);
     });
   }
 
   return <Card className="space-y-3">
     <h2 className="text-lg font-semibold">External backup alerts</h2>
     {settings?.configured && <p>
-      Webhook connected to {settings.host}
+      {channelName(settings.channel ?? "webhook")} connected{settings.channel === "webhook" ? ` to ${settings.host}` : ""}
       {settings.maxAgeSeconds ? ` · Backup age limit ${settings.maxAgeSeconds / 60} minutes` : ""}
       {` · Quota alerts ${settings.quotaWarningPercent ?? 80}% / ${settings.quotaCriticalPercent ?? 95}%`}
     </p>}
-    {settings?.enabled ? <form className="dashboard-form grid gap-3" onSubmit={save}>
-      <label className="grid gap-1">Webhook URL
-        <input className={field} name="webhook" type="password" autoComplete="off" required disabled={busy}/>
-      </label>
-      <label className="grid gap-1">Webhook bearer token (optional)
+    {settings?.lastDelivery && <p className="text-sm text-raft-muted">
+      Last delivery {settings.lastDelivery.delivered ? "succeeded" : "failed"} <time dateTime={settings.lastDelivery.at}>{new Date(settings.lastDelivery.at).toLocaleString()}</time>
+      {settings.lastDelivery.delivered ? "" : settings.lastDelivery.status ? ` (HTTP ${settings.lastDelivery.status})` : " (no response)"}
+    </p>}
+    {settings?.enabled ? <form key={saves} className="dashboard-form grid gap-3" onSubmit={save}>
+      <div className="grid gap-1">
+        <label htmlFor="alert-channel">Send alerts to</label>
+        <Picker id="alert-channel" placeholder="Select a channel" value={channel} disabled={busy}
+          options={settings.channels.map(value => ({value, label: channelName(value)}))} onChange={value => setPicked(value as AlertChannel)}/>
+      </div>
+      {channel === "telegram" ? <>
+        <label className="grid gap-1">Bot token
+          <input className={field} name="botToken" type="password" autoComplete="off" required disabled={busy}/>
+        </label>
+        <label className="grid gap-1">Chat ID
+          <input className={field} name="chatId" autoComplete="off" required maxLength={33} placeholder="-1001234567890 or @channel" disabled={busy}/>
+        </label>
+      </> : <label className="grid gap-1">{channel === "webhook" ? "Webhook URL" : `${channelName(channel)} webhook URL`}
+        <input key={channel} className={field} name="webhook" type="password" autoComplete="off" required disabled={busy}/>
+      </label>}
+      {channel === "webhook" && <label className="grid gap-1">Webhook bearer token (optional)
         <input className={field} name="bearer" type="password" autoComplete="off" disabled={busy}/>
-      </label>
+      </label>}
       <label className="grid gap-1">Maximum scheduled backup age in minutes (optional)
         <input className={field} name="maxAge" type="number" min={1} max={525600} defaultValue={settings.maxAgeSeconds ? settings.maxAgeSeconds / 60 : ""} disabled={busy}/>
       </label>
@@ -91,7 +121,7 @@ export function ConnectionAlerts({database}: {database: string}) {
         </label>
       </div>
       <div className="flex flex-wrap gap-2">
-        <button className={primaryButton} disabled={busy}>Save webhook</button>
+        <button className={primaryButton} disabled={busy}>Save alerts</button>
         {settings.configured && <>
           <button type="button" className={secondaryButton} disabled={busy} onClick={() => void update({action: "test"}, "Test notification delivered.")}>Send test notification</button>
           <button type="button" className={secondaryButton} disabled={busy} onClick={() => void update({action: "disable"}, "External alerts disabled.")}>Disable alerts</button>

@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata" // Tier boundaries need zones on hosts without a zone database.
 
 	"github.com/lelianto/dbraft/internal/remote"
 	"github.com/lelianto/dbraft/internal/retention"
@@ -151,17 +153,16 @@ func (w *Worker) Management(token string, catalog Catalog) http.Handler {
 				}
 				data = map[string]any{"verified": true, "manifest": manifest}
 			} else {
-				days, _ := strconv.Atoi(query.Get("days"))
-				minKeep, _ := strconv.Atoi(query.Get("minKeep"))
-				if days < 1 || days > 3650 || minKeep < 2 || minKeep > 1000 {
+				policy, ok := retentionPolicy(query)
+				if !ok {
 					managementJSON(rw, http.StatusBadRequest, map[string]string{"error": "Invalid policy"})
 					return
 				}
 				if r.URL.Path == "/manage/retention/delete" {
-					w.applyRetention(ctx, rw, r, catalog, days, minKeep)
+					w.applyRetention(ctx, rw, r, catalog, policy)
 					return
 				}
-				data, err = dryRun(ctx, catalog, days, minKeep)
+				data, err = dryRun(ctx, catalog, policy)
 			}
 		default:
 			managementJSON(rw, http.StatusNotFound, map[string]string{"error": "Unknown management operation"})
@@ -243,9 +244,56 @@ type retentionPreview struct {
 	Unverified    []string `json:"unverified"`
 	VerifiedCount int      `json:"verifiedCount"`
 	DryRun        bool     `json:"dryRun"`
+	// GFS confirms that this worker applied the tiers it was sent.
+	GFS  bool         `json:"gfs"`
+	Kept []keptBackup `json:"kept"`
 }
 
-func dryRun(ctx context.Context, catalog Catalog, days, minKeep int) (retentionPreview, error) {
+type keptBackup struct {
+	ID      string    `json:"id"`
+	Created time.Time `json:"created"`
+	Reasons []string  `json:"reasons"`
+}
+
+// Upper bounds for the daily, weekly, monthly and yearly keep counts.
+var maxTierKeep = map[string]int{"daily": 366, "weekly": 260, "monthly": 120, "yearly": 50}
+
+// retentionPolicy reads the policy from the query. Tier parameters are all or
+// nothing, so a truncated policy cannot fall back to the weaker age rule.
+func retentionPolicy(query url.Values) (retention.Policy, bool) {
+	days, _ := strconv.Atoi(query.Get("days"))
+	minKeep, _ := strconv.Atoi(query.Get("minKeep"))
+	policy := retention.Policy{MaxAge: time.Duration(days) * 24 * time.Hour, MinKeep: minKeep}
+	if days < 1 || days > 3650 || minKeep < 2 || minKeep > 1000 {
+		return policy, false
+	}
+	tiered := query.Has("timezone")
+	for name := range maxTierKeep {
+		tiered = tiered || query.Has(name)
+	}
+	if !tiered {
+		return policy, true
+	}
+	total := 0
+	for name, target := range map[string]*int{"daily": &policy.Tiers.Daily, "weekly": &policy.Tiers.Weekly,
+		"monthly": &policy.Tiers.Monthly, "yearly": &policy.Tiers.Yearly} {
+		count, err := strconv.Atoi(query.Get(name))
+		if err != nil || count < 0 || count > maxTierKeep[name] {
+			return policy, false
+		}
+		*target = count
+		total += count
+	}
+	name := query.Get("timezone")
+	zone, err := time.LoadLocation(name)
+	if err != nil || name == "" || name == "Local" || total == 0 {
+		return policy, false
+	}
+	policy.Tiers.Zone = zone
+	return policy, true
+}
+
+func dryRun(ctx context.Context, catalog Catalog, policy retention.Policy) (retentionPreview, error) {
 	ids, err := catalog.List(ctx)
 	if err != nil {
 		return retentionPreview{}, err
@@ -267,22 +315,34 @@ func dryRun(ctx context.Context, catalog Catalog, days, minKeep int) (retentionP
 		}
 		entries = append(entries, retention.Entry{Path: id, Created: manifest.VerifiedAt, Verified: true})
 	}
-	candidates := retention.Plan(entries, time.Now(), time.Duration(days)*24*time.Hour, minKeep)
+	decision := retention.Evaluate(entries, time.Now(), policy)
+	candidates := decision.Candidates
 	if candidates == nil {
 		candidates = []string{}
 	}
-	return retentionPreview{candidates, unverified, len(entries), true}, ctx.Err()
+	kept := make([]keptBackup, 0, len(decision.Kept))
+	for _, item := range decision.Kept {
+		kept = append(kept, keptBackup{item.Path, item.Created, item.Reasons})
+	}
+	return retentionPreview{Candidates: candidates, Unverified: unverified, VerifiedCount: len(entries), DryRun: true,
+		GFS: policy.Tiers.Zone != nil, Kept: kept}, ctx.Err()
 }
 
-func (w *Worker) applyRetention(ctx context.Context, rw http.ResponseWriter, r *http.Request, catalog Catalog, days, minKeep int) {
+func (w *Worker) applyRetention(ctx context.Context, rw http.ResponseWriter, r *http.Request, catalog Catalog, policy retention.Policy) {
 	var input struct {
 		Confirm string
 		IDs     []string
+		// A worker without tier support rejects this field instead of ignoring the tiers.
+		GFS bool
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(rw, r.Body, 16_384))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&input); err != nil || input.Confirm != "DELETE" || len(input.IDs) < 1 || len(input.IDs) > 100 {
 		managementJSON(rw, http.StatusBadRequest, map[string]string{"error": "Explicit deletion confirmation and backup IDs required"})
+		return
+	}
+	if input.GFS != (policy.Tiers.Zone != nil) {
+		managementJSON(rw, http.StatusBadRequest, map[string]string{"error": "Retention tiers do not match the request"})
 		return
 	}
 	seen := make(map[string]bool, len(input.IDs))
@@ -303,7 +363,7 @@ func (w *Worker) applyRetention(ctx context.Context, rw http.ResponseWriter, r *
 		managementJSON(rw, http.StatusServiceUnavailable, map[string]string{"error": "Worker configuration changing"})
 		return
 	}
-	preview, err := dryRun(ctx, catalog, days, minKeep)
+	preview, err := dryRun(ctx, catalog, policy)
 	if err != nil {
 		managementJSON(rw, http.StatusServiceUnavailable, map[string]string{"error": "Retention verification unavailable"})
 		return

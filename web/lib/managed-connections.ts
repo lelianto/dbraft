@@ -1,6 +1,7 @@
 import {createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID, X509Certificate} from "node:crypto";
 import {closeSync, constants, fstatSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync} from "node:fs";
 import {basename, join} from "node:path";
+import type {AlertTarget} from "./alert-channels";
 import {dbraftEnv} from "./env";
 import {RequestError} from "./request-error";
 import {store} from "./store";
@@ -25,7 +26,7 @@ export type ManagedConnection = ConnectionSettings & {
   storage?: ManagedStorage;
   sendmqKey?: string;
   nativeSchedule?: NativeSchedule;
-  alerts?: {webhook: string; bearer?: string; maxAgeSeconds?: number; quotaWarningPercent?: number; quotaCriticalPercent?: number};
+  alerts?: AlertTarget & {maxAgeSeconds?: number; quotaWarningPercent?: number; quotaCriticalPercent?: number};
 };
 export type ManagedStorage = {destination: string; recipient: string; google?: {token: string; account: string};
   s3?: {region: string; endpoint?: string; key: string; secret: string; session?: string}};
