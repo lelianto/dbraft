@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added link previews with a title, description, and image for the landing page and changelog.
+
 ## v0.5.0 (2026-12-25)
 
 - Security: MySQL and MariaDB restores now disable local file reads and client commands in dumps. Personal Google workspaces refuse MySQL and MariaDB connections, including saved ones.

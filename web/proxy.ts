@@ -4,7 +4,8 @@ import {databaseBrands, databaseLogoPath} from "./lib/database-brands";
 import {googleSubject} from "./lib/google-workspace-auth";
 import {googleWorkspaces} from "./lib/workspace-context";
 // Static project information with no workspace data. Public even when the landing page is off.
-const publicPaths = new Set(["/changelog", "/brand/dbraft-logo.svg", "/brand/dbraft-logo-dark.svg"]);
+const publicPaths = new Set(["/changelog", "/brand/dbraft-logo.svg", "/brand/dbraft-logo-dark.svg",
+ "/brand/dbraft-preview.png"]);
 const publicLandingPaths = new Set(["/", ...databaseBrands.map(({file}) => databaseLogoPath(file))]);
 async function equal(a:string,b:string){
  const enc=new TextEncoder();
