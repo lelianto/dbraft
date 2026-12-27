@@ -17,12 +17,28 @@ jobs:
           cache: false
       - run: sudo apt-get update && sudo apt-get install -y age rclone postgresql postgresql-client libpq-dev jq sqlite3
       - run: go test -race ./...
+        env:
+          DBRAFT_REQUIRE_CONTEXT_REMOTE: '1'
       - run: go vet ./...
       - run: bash tests/restore-drill.sh
       - run: bash tests/live/sqlite.sh
       - run: bash tests/trigger-proxy.sh
       - run: bash tests/install-checksum.sh
       - run: bash tests/cron-wrapper.sh
+
+  context-windows:
+    name: Context storage on Windows
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - run: go test ./internal/contexttimeline -count=1 -v
 
   mysql-family:
     name: ${{ matrix.engine }} encrypted backup and restore

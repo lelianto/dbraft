@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
-import {randomBytes} from "node:crypto";
+import {createHash, randomBytes} from "node:crypto";
 import {mkdir, mkdtemp, readdir, rm, writeFile} from "node:fs/promises";
 import {createServer} from "node:net";
 import {tmpdir} from "node:os";
@@ -14,7 +14,10 @@ test("two Google identities create private workspaces without an email list", {t
   const dir = await mkdtemp(join(tmpdir(), "dbraft-google-workspaces-"));
   const state = join(dir, "state");
   const tools = join(dir, "bin");
+  const hostContext = join(dir, "host-context");
+  const hostProject = "a".repeat(32);
   await mkdir(tools);
+  await mkdir(join(hostContext, hostProject), {recursive: true, mode: 0o700});
   await writeFile(join(dir, "key"), randomBytes(32), {mode: 0o600});
   await writeFile(join(tools, "psql"), "#!/bin/sh\nexit 0\n", {mode: 0o700});
   // Only the test process substitutes Google's key response. JWT verification itself is unchanged.
@@ -38,7 +41,7 @@ globalThis.fetch = (url, options) => String(url) === "https://www.googleapis.com
   const next = spawn(process.execPath, ["--import", preload, "node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", String(port)], {
     env: {...process.env, PATH: tools + ":" + process.env.PATH, DBRAFT_GOOGLE_WORKSPACES: "1", DBRAFT_GOOGLE_LOGIN_CLIENT_ID: audience,
       DBRAFT_PUBLIC_LANDING: "1", DBRAFT_DASHBOARD_ORIGIN: origin, DBRAFT_DASHBOARD_PASSWORD: "legacy-password-must-not-work-for-workspaces",
-      DBRAFT_MANAGEMENT_STATE_DIR: state, DBRAFT_MANAGED_KEY_FILE: join(dir, "key"), DBRAFT_WORKER_TOKEN: "legacy-token"},
+      DBRAFT_MANAGEMENT_STATE_DIR: state, DBRAFT_MANAGED_KEY_FILE: join(dir, "key"), DBRAFT_WORKER_TOKEN: "legacy-token", DBRAFT_CONTEXT_DIR: hostContext},
     stdio: "ignore",
   });
   const stopped = once(next, "exit");
@@ -89,10 +92,33 @@ globalThis.fetch = (url, options) => String(url) === "https://www.googleapis.com
   assert.deepEqual((await read(a)).connections.map(x => x.id), [alice]);
   assert.deepEqual((await read(b)).connections.map(x => x.id), [bob]);
   assert.equal((await readdir(join(state, "workspaces"))).length, 2);
+  const contextProject = "b".repeat(32);
+  const aliceWorkspace = createHash("sha256").update("dbraft:google:google-subject-a").digest("hex");
+  await mkdir(join(state, "workspaces", aliceWorkspace, "context", contextProject), {recursive: true, mode: 0o700});
+  assert.equal((await request("/api/context")).status, 401);
+  assert.equal((await request("/api/context?view=timeline&project=" + hostProject, a)).status, 404);
+  assert.equal((await request("/api/context?view=timeline&project=" + contextProject, b)).status, 404);
+  if (process.env.DBRAFT_LOCAL_BINARY) {
+    const aliceContext = await request("/api/context", a);
+    const bobContext = await request("/api/context", b);
+    assert.equal(aliceContext.status, 200);
+    assert.equal(bobContext.status, 200);
+    assert.deepEqual(await aliceContext.json(), {projects: [contextProject]});
+    assert.deepEqual(await bobContext.json(), {projects: []});
+  }
+  const calendar = async token => {
+    const response = await request("/api/calendar", token);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("cache-control"), /no-store/);
+    return response.json();
+  };
+  assert.deepEqual((await calendar(a)).connections.map(item => item.id), [alice]);
+  assert.deepEqual((await calendar(b)).connections.map(item => item.id), [bob]);
   for (const [token, foreign, name] of [[a, bob, "Bob database"], [b, alice, "Alice database"]]) {
     assert.equal((await request("/api/connections", token, {action:"duplicate", id:foreign, name:"Copy"})).status, 404);
     assert.equal((await request("/api/connections", token, {action:"delete", id:foreign, confirmation:name})).status, 404);
     assert.equal((await request("/api/connections/native-schedule?database=" + foreign, token)).status, 404);
+    assert.equal((await request("/api/calendar?database=" + foreign, token)).status, 404);
     assert.equal((await request("/api/connections/operations?database=" + foreign, token, {action:"restore"})).status, 404);
     assert.equal((await request("/api/connections/storage?database=" + foreign, token)).status, 404);
     assert.equal((await request("/api/manage?database=" + foreign, token)).status, 404);

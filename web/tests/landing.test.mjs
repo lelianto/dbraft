@@ -38,10 +38,65 @@ test("public landing leaves the dashboard and connection data protected", {timeo
   const html = await root.text();
   assert.match(html, /github\.com\/lelianto\/dbraft/);
   assert.match(html, /Sign in with Google/);
+  assert.match(html, /href="#local-agents"/);
+  assert.match(html, /Keep your context when you switch coding agents/);
+  assert.match(html, /href="https:\/\/github.com\/lelianto\/dbraft\/blob\/main\/docs\/context-quickstart\.md"/);
   assert.doesNotMatch(html, /Configure a worker schedule/);
   for (const logo of ["/brand/dbraft-logo.svg", "/brand/dbraft-logo-dark.svg"]) {
     assert.equal((await fetch(origin + logo)).status, 200, logo);
   }
+  const discovery = await fetch(origin + "/.well-known/dbraft.json");
+  assert.equal(discovery.status, 200);
+  assert.equal((await discovery.json()).installation.npm.status, "local-staging");
+  const llms = await fetch(origin + "/.well-known/llms.txt");
+  assert.equal(llms.status, 200);
+  assert.match(await llms.text(), /^# DBRaft/);
+  const security = await fetch(origin + "/.well-known/security.txt");
+  assert.equal(security.status, 200);
+  assert.match(security.headers.get("content-type"), /^text\/plain/);
+  assert.match(await security.text(), /^Contact: https:\/\/github.com\/lelianto\/dbraft\/security\/advisories\/new/m);
+  const mcp = await fetch(origin + "/.well-known/mcp.json");
+  assert.equal(mcp.status, 200);
+  assert.equal((await mcp.json())._meta["io.modelcontextprotocol.registry/publisher-provided"].transport, "stdio");
+  const cardResponse = await fetch(origin + "/.well-known/agent-card.json");
+  assert.equal(cardResponse.status, 200);
+  const card = await cardResponse.json();
+  const endpoint = origin + new URL(card.supportedInterfaces[0].url).pathname;
+  const headers = { "content-type": "application/json", "a2a-version": "1.0" };
+  const request = { jsonrpc: "2.0", id: "fixture", method: "SendMessage", params: { message: {
+    messageId: "test", role: "ROLE_USER", parts: [{ text: "MCP handoff canary-not-to-echo" }],
+  } } };
+  const a2a = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify(request) });
+  assert.equal(a2a.status, 200);
+  const answer = await a2a.json();
+  assert.equal(answer.id, "fixture");
+  assert.equal(answer.result.message.role, "ROLE_AGENT");
+  assert.match(answer.result.message.contextId, /^[0-9a-f-]{36}$/);
+  assert.match(answer.result.message.parts[0].text, /context-quickstart\.md/);
+  assert.doesNotMatch(answer.result.message.parts[0].text, /canary-not-to-echo/);
+  const versionError = await fetch(endpoint, { method: "POST", headers: { ...headers, "a2a-version": "0.3" }, body: JSON.stringify(request) });
+  assert.equal((await versionError.json()).error.code, -32009);
+  const large = await fetch(endpoint, { method: "POST", headers, body: "x".repeat(17000) });
+  assert.equal(large.status, 413);
+  const streaming = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify({ ...request, method: "SendStreamingMessage" }) });
+  assert.equal((await streaming.json()).error.code, -32004);
+  assert.equal((await fetch(origin + "/.well-known/private.json")).status, 401);
+  const changelog = await (await fetch(origin + "/changelog")).text();
+  assert.match(changelog, /Added Context Timeline for local Codex and Claude Code sessions/);
+  for (const page of [html, changelog]) {
+    assert.match(page, /<meta property="og:title" content="[^"]+"/);
+    assert.match(page, /<meta property="og:description" content="[^"]+"/);
+    assert.match(page, /<meta property="og:image" content="https:\/\/dbraft\.com\/brand\/dbraft-preview\.png"/);
+    assert.match(page, /<meta name="twitter:card" content="summary_large_image"/);
+  }
+  const preview = await fetch(origin + "/brand/dbraft-preview.png");
+  assert.equal(preview.status, 200);
+  assert.equal(preview.headers.get("content-type"), "image/png");
+  const png = Buffer.from(await preview.arrayBuffer());
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
+  const contextPreview = await fetch(origin + "/brand/context-timeline.webp");
+  assert.equal(contextPreview.status, 200);
+  assert.match(contextPreview.headers.get("content-type"), /^image\/webp/);
   const logos = [...html.matchAll(/src="(\/brand\/databases\/[^"]+)"/g)].map(match => match[1]);
   assert.equal(new Set(logos).size, 7);
   for (const logo of new Set(logos)) {
@@ -49,7 +104,7 @@ test("public landing leaves the dashboard and connection data protected", {timeo
     assert.equal(response.status, 200, logo);
     assert.match(response.headers.get("content-type"), /^image\//);
   }
-  for (const path of ["/dashboard", "/api/connections", "/api/workflows"]) {
+  for (const path of ["/dashboard", "/api/connections", "/api/workflows", "/api/context"]) {
     const privatePage = await fetch(origin + path, {headers: {"x-auth-request-email": "fake@example.test"}});
     assert.equal(privatePage.status, 401, path);
   }
@@ -94,5 +149,10 @@ test("public landing leaves the dashboard and connection data protected", {timeo
     await page.getByRole("button", {name: "Copy command"}).click();
     await page.getByText("Command copied", {exact: true}).waitFor();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "dbraft postgres -output backups/postgres.dump");
+    await page.getByRole("link", {name: /Explore Context Timeline/}).click();
+    await page.waitForURL("**/#local-agents");
+    const section = page.getByRole("region", {name: "Keep your context when you switch coding agents"});
+    await section.getByRole("link", {name: "Set up Context Timeline"}).waitFor();
+    assert.equal(await section.getByRole("link", {name: "Open full-size Context Timeline preview"}).getAttribute("href"), "/brand/context-timeline.webp");
   }
 });

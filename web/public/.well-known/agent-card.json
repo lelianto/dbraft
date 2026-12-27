@@ -1,0 +1,36 @@
+{
+  "name": "DBRaft Documentation Agent",
+  "description": "Find public DBRaft guidance for database backup, recovery, Context Timeline, MCP, and npm setup.",
+  "supportedInterfaces": [
+    { "url": "https://dbraft.com/api/a2a", "protocolBinding": "JSONRPC", "protocolVersion": "1.0" }
+  ],
+  "provider": { "organization": "DBRaft", "url": "https://github.com/lelianto/dbraft" },
+  "version": "1.0.0",
+  "documentationUrl": "https://dbraft.com/llms.txt",
+  "capabilities": { "streaming": false, "pushNotifications": false, "extendedAgentCard": false },
+  "defaultInputModes": ["text/plain"],
+  "defaultOutputModes": ["text/plain"],
+  "skills": [
+    {
+      "id": "backup-recovery-guide",
+      "name": "Database backup and recovery guidance",
+      "description": "Find configuration, encryption, and disposable restore drill documentation.",
+      "tags": ["database", "backup", "recovery"],
+      "examples": ["Where is the encrypted Google Drive backup guide?", "How do I test a restore?"]
+    },
+    {
+      "id": "context-handoff-guide",
+      "name": "Coding-agent context guidance",
+      "description": "Find instructions for Context Timeline, agent handoff, and the local read-only MCP server.",
+      "tags": ["context", "handoff", "mcp"],
+      "examples": ["How do I hand off a Claude Code session to Codex?", "How do I configure the local MCP server?"]
+    },
+    {
+      "id": "installation-guide",
+      "name": "DBRaft installation guidance",
+      "description": "Find binary installation and npm package staging instructions.",
+      "tags": ["installation", "cli", "npm"],
+      "examples": ["How do I install DBRaft?", "How do I build the npm packages locally?"]
+    }
+  ]
+}

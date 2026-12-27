@@ -63,7 +63,8 @@ func Parse(expression, interval, timezone string) (*Schedule, error) {
 	return s, nil
 }
 
-func (s *Schedule) next(now, started time.Time) time.Time {
+// NextSlot returns the first slot strictly after now, using started as the interval anchor.
+func (s *Schedule) NextSlot(now, started time.Time) time.Time {
 	if s.interval != 0 {
 		elapsed := now.Sub(started)
 		return started.Add(elapsed - elapsed%s.interval).Add(s.interval)
@@ -71,10 +72,32 @@ func (s *Schedule) next(now, started time.Time) time.Time {
 	return s.cron.Next(now.In(s.zone))
 }
 
+func (s *Schedule) next(now, started time.Time) time.Time {
+	return s.NextSlot(now, started)
+}
+
+// NextRuns previews future slots as if the scheduler started now.
+func (s *Schedule) NextRuns(now time.Time, count int) []time.Time {
+	var runs []time.Time
+	next := now
+	for len(runs) < count {
+		next = s.next(next, now)
+		if next.IsZero() {
+			break
+		}
+		runs = append(runs, next)
+	}
+	return runs
+}
+
 // Run waits for the first scheduled slot, then runs callbacks serially. It
 // advances to the next future slot after each callback, with no catch-up queue.
 func (s *Schedule) Run(ctx context.Context, run func(time.Time)) {
-	started := time.Now()
+	s.RunFrom(ctx, time.Now(), run)
+}
+
+// RunFrom uses the same initial anchor reported in schedule previews.
+func (s *Schedule) RunFrom(ctx context.Context, started time.Time, run func(time.Time)) {
 	for next := s.next(started, started); !next.IsZero() && ctx.Err() == nil; {
 		timer := time.NewTimer(time.Until(next))
 		select {

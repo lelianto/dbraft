@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lelianto/dbraft/internal/backup"
 	"github.com/lelianto/dbraft/internal/config"
 	"github.com/lelianto/dbraft/internal/remote"
 )
@@ -27,18 +29,22 @@ var (
 	kitSecretLeak      = regexp.MustCompile(`AGE-SECRET-KEY-`)
 )
 
+//go:embed recovery_ps/Restore-DBRaft.ps1
+var windowsRecoveryHelper []byte
+
 type recoveryKitMetadata struct {
-	BackupID            string `json:"backupId"`
-	Engine              string `json:"engine"`
-	ArchivePath         string `json:"archivePath"`
-	SHA256              string `json:"sha256"`
-	Bytes               int64  `json:"bytes"`
-	ManifestVersion     int    `json:"manifestVersion"`
-	KeyID               string `json:"keyId,omitempty"`
-	VerifiedAt          string `json:"verifiedAt,omitempty"`
-	GeneratedAt         string `json:"generatedAt"`
-	DBRaftVersion       string `json:"dbraftVersion"`
-	PrivateKeysIncluded bool   `json:"privateKeysIncluded"`
+	BackupID            string              `json:"backupId"`
+	Engine              string              `json:"engine"`
+	ArchivePath         string              `json:"archivePath"`
+	SHA256              string              `json:"sha256"`
+	Bytes               int64               `json:"bytes"`
+	ManifestVersion     int                 `json:"manifestVersion"`
+	KeyID               string              `json:"keyId,omitempty"`
+	Compression         *backup.Compression `json:"compression,omitempty"`
+	VerifiedAt          string              `json:"verifiedAt,omitempty"`
+	GeneratedAt         string              `json:"generatedAt"`
+	DBRaftVersion       string              `json:"dbraftVersion"`
+	PrivateKeysIncluded bool                `json:"privateKeysIncluded"`
 }
 
 func runRecoveryKit(args []string) error {
@@ -78,7 +84,8 @@ func runRecoveryKit(args []string) error {
 	}
 	if manifest.Path == "" || !strings.HasSuffix(manifest.Path, ".age") || manifest.Bytes <= 0 ||
 		!kitSHA256Pattern.MatchString(manifest.SHA256) || strings.TrimSpace(manifest.Signature) == "" ||
-		(manifest.Version != 1 && manifest.Version != 2) {
+		(manifest.Version != 1 && manifest.Version != 2) ||
+		(manifest.Compression != nil && !manifest.Compression.Valid()) {
 		return errors.New("manifest is missing required verified fields")
 	}
 
@@ -107,6 +114,7 @@ func runRecoveryKit(args []string) error {
 		Bytes:               manifest.Bytes,
 		ManifestVersion:     manifest.Version,
 		KeyID:               manifest.KeyID,
+		Compression:         manifest.Compression,
 		GeneratedAt:         generatedAt,
 		DBRaftVersion:       version,
 		PrivateKeysIncluded: false,
@@ -128,30 +136,26 @@ func runRecoveryKit(args []string) error {
 
 	readmeBytes := []byte(renderRecoveryKitReadme(meta))
 
-	var sums strings.Builder
-	for _, entry := range []struct {
+	type kitEntry struct {
 		name string
 		data []byte
-	}{
+	}
+	entries := []kitEntry{
 		{"README-RECOVERY.md", readmeBytes},
 		{"manifest.age.json", prettyManifest},
 		{"recovery-metadata.json", metaBytes},
-	} {
+		{"Restore-DBRaft.ps1", windowsRecoveryHelper},
+	}
+	var sums strings.Builder
+	for _, entry := range entries {
 		h := sha256.Sum256(entry.data)
 		fmt.Fprintf(&sums, "%s  %s\n", hex.EncodeToString(h[:]), entry.name)
 	}
 
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	for _, entry := range []struct {
-		name string
-		data []byte
-	}{
-		{"README-RECOVERY.md", readmeBytes},
-		{"manifest.age.json", prettyManifest},
-		{"recovery-metadata.json", metaBytes},
-		{"SHA256SUMS.txt", []byte(sums.String())},
-	} {
+	entries = append(entries, kitEntry{"SHA256SUMS.txt", []byte(sums.String())})
+	for _, entry := range entries {
 		hdr := &zip.FileHeader{Name: entry.name, Method: zip.Deflate}
 		hdr.Modified = time.Now().UTC()
 		w, err := zw.CreateHeader(hdr)
@@ -210,7 +214,10 @@ func renderRecoveryKitReadme(meta recoveryKitMetadata) string {
 		recovered = "recovered.dump"
 		restoreStep = "pg_restore --exit-on-error --single-transaction --no-owner --no-privileges -d \"$TARGET_DATABASE_URL\" recovered.dump"
 	case "mongo":
-		restoreStep = "mongorestore --uri=\"$TARGET_MONGO_URI\" --archive=recovered.archive --gzip"
+		restoreStep = "mongorestore --uri=\"$TARGET_MONGO_URI\" --archive=recovered.archive"
+		if meta.Compression == nil || meta.Compression.Method == "mongo-gzip" {
+			restoreStep += " --gzip"
+		}
 	case "mysql":
 		recovered = "recovered.sql"
 		restoreStep = "mysql --defaults-extra-file=target.cnf --local-infile=0 --binary-mode \"$TARGET_DATABASE\" < recovered.sql"
@@ -220,6 +227,15 @@ func renderRecoveryKitReadme(meta recoveryKitMetadata) string {
 	case "sqlite":
 		recovered = "recovered.sqlite"
 		restoreStep = "sqlite3 recovered.sqlite 'PRAGMA integrity_check;' && cp recovered.sqlite /path/to/target.sqlite"
+	}
+
+	decryptOutput := recovered
+	if meta.Compression != nil && meta.Compression.Method == "gzip" {
+		decryptOutput += ".gz"
+	}
+	decryptStep := fmt.Sprintf("age --decrypt --identity /path/to/age-identity.txt --output %s %q", decryptOutput, meta.BackupID+".age")
+	if decryptOutput != recovered {
+		decryptStep += " && gzip -d -- " + decryptOutput
 	}
 
 	return fmt.Sprintf(`# DBRaft Offline Recovery Kit
@@ -260,7 +276,7 @@ dbraft restore-archive -manifest manifest.age.json -identity /path/to/age-identi
 Or directly with `+"`age`"+` when DBRaft is unavailable:
 
 `+"```sh"+`
-age --decrypt --identity /path/to/age-identity.txt --output %s "%s.age"
+%s
 `+"```"+`
 
 ## 4. Restore into a separate empty database
@@ -270,10 +286,14 @@ Always restore into a fresh, empty target database first and verify rows before 
 `+"```sh"+`
 %s
 `+"```"+`
+
+On Windows, use the included PowerShell helper. Verify its SHA-256 and the exact
+manifest SHA-256 using digests retained separately on a trusted host. See the
+[Windows offline recovery guide](https://github.com/lelianto/dbraft/blob/main/docs/recovery.md#windows-offline-recovery).
 `,
 		meta.BackupID, meta.Engine, meta.ArchivePath, meta.SHA256, meta.Bytes,
 		meta.ManifestVersion, meta.GeneratedAt, meta.DBRaftVersion,
 		meta.SHA256, meta.ArchivePath, meta.BackupID, meta.SHA256, meta.BackupID,
-		recovered, recovered, meta.BackupID, restoreStep,
+		recovered, decryptStep, restoreStep,
 	)
 }

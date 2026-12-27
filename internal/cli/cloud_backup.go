@@ -29,8 +29,10 @@ Usage: dbraft <command> [flags]
                     Export a database to a local file
   import            Copy an existing export to a new local file
   backup            Export, encrypt, upload, and verify a database backup
+  context           Capture, hand off, and back up coding-agent context
+  mcp               Serve a project's context timeline over read-only MCP stdio
   check-config      Check the tools and settings for encrypted backups
-  check-schedule    Validate a cron expression or backup interval
+  check-schedule    Validate a cron expression, backup interval, or schedule preset
   verify            Verify a remote archive using its signed manifest
   recovery-kit      Build a downloadable offline disaster recovery kit ZIP
   restore-archive   Recover a local database dump from an encrypted backup
@@ -61,6 +63,7 @@ func runBackup(args []string) error {
 	timeout := flags.Duration("timeout", 30*time.Minute, "deadline for export, upload, and verification")
 	metadata := flags.String("metadata", "", "include provider inventory in an encrypted ZIP: supabase, neon, or mongodb")
 	dumpOptions := registerDumpFlags(flags, true)
+	compression := registerCompressionFlags(flags)
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -75,6 +78,11 @@ func runBackup(args []string) error {
 	if err != nil {
 		return err
 	}
+	profile, err := parseCompression(compression.mode, compression.level)
+	if err != nil {
+		return err
+	}
+	src, manifestCompression := compressSource(src, profile)
 	src, err = withProviderMetadata(src, *source, *metadata)
 	if err != nil {
 		return err
@@ -94,7 +102,7 @@ func runBackup(args []string) error {
 	}
 	name := *source + "-" + time.Now().UTC().Format("20060102T150405Z") + "-" + hex.EncodeToString(random[:]) + ".age"
 	progress("Exporting and encrypting %s for remote backup.\n", *source)
-	result, err := remote.Run(ctx, src, config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), name)
+	result, err := remote.RunWithOptions(ctx, src, config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), name, remote.RunOptions{Compression: manifestCompression})
 	if err != nil {
 		if ctx.Err() != nil {
 			return fmt.Errorf("backup interrupted (%w): %w", ctx.Err(), err)
@@ -116,11 +124,15 @@ func runCheckConfig(args []string) error {
 	flags := flag.NewFlagSet("check-config", flag.ContinueOnError)
 	source := flags.String("source", "", "database engine: postgres, supabase, mongo, sqlite, mysql, or mariadb")
 	timeout := flags.Duration("timeout", 10*time.Second, "deadline for configuration checks")
+	compression := registerCompressionFlags(flags)
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 || *timeout <= 0 {
 		return errors.New("check-config accepts flags only and requires a positive -timeout")
+	}
+	if _, err := parseCompression(compression.mode, compression.level); err != nil {
+		return err
 	}
 	if err := checkBackupTools(*source); err != nil {
 		return err

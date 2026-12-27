@@ -3,6 +3,8 @@ Install compatible MongoDB Database Tools. Set DBRAFT_MONGO_CONFIG to a private 
 Run `dbraft mongo -output archive.gz` for a local plaintext compressed archive, or `dbraft backup -source mongo` for an encrypted remote backup. The remote command requires the usual age, manifest, and rclone configuration. Save the `ID` from its JSON output.
 For worker mode set DBRAFT_SOURCE=mongo.
 
+MongoDB exports use GZIP by default. Use `-compression none` to produce a plain MongoDB archive, or set `-compression gzip -compression-level 1` through `9` for a specific level. Omit `--gzip` from the restore command for an uncompressed archive. [Backup compression](configuration.md#backup-compression)
+
 ```sh
 ./dbraft restore-archive -id 'REPLACE_WITH_BACKUP_ID' \
   -identity /secure/identity.txt -output /private/restore/archive.gz

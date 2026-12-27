@@ -11,7 +11,12 @@ import (
 	"github.com/lelianto/dbraft/internal/config"
 )
 
-type Source struct{}
+type Source struct {
+	Uncompressed bool
+}
+
+const ArchiveMagic = "\x6d\xe2\x99\x81"
+const GzipMagic = "\x1f\x8b\x08"
 
 func configFile() (string, error) {
 	p := config.Env("MONGO_CONFIG")
@@ -27,12 +32,16 @@ func configFile() (string, error) {
 	}
 	return p, nil
 }
-func (Source) Export(ctx context.Context, w io.Writer) error {
+func (s Source) Export(ctx context.Context, w io.Writer) error {
 	p, e := configFile()
 	if e != nil {
 		return e
 	}
-	cmd := exec.CommandContext(ctx, "mongodump", "--config", p, "--archive", "--gzip")
+	args := []string{"--config", p, "--archive"}
+	if !s.Uncompressed {
+		args = append(args, "--gzip")
+	}
+	cmd := exec.CommandContext(ctx, "mongodump", args...)
 	cmd.Stdout = w
 	cmd.Stderr = io.Discard
 	if e = cmd.Run(); e != nil {
@@ -48,7 +57,23 @@ func ValidateArchive(ctx context.Context, path string) error {
 	if p == "" || path == "" {
 		return errors.New("disposable restore config and archive required")
 	}
-	cmd := exec.CommandContext(ctx, "mongorestore", "--config", p, "--archive="+path, "--gzip", "--dryRun")
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	var header [4]byte
+	_, err = io.ReadFull(f, header[:])
+	_ = f.Close()
+	if err != nil {
+		return err
+	}
+	args := []string{"--config", p, "--archive=" + path, "--dryRun"}
+	if string(header[:3]) == GzipMagic {
+		args = append(args, "--gzip")
+	} else if string(header[:]) != ArchiveMagic {
+		return errors.New("invalid MongoDB archive")
+	}
+	cmd := exec.CommandContext(ctx, "mongorestore", args...)
 	cmd.Stderr = io.Discard
 	if e := cmd.Run(); e != nil {
 		return fmt.Errorf("archive validation failed: %w", e)

@@ -3,7 +3,7 @@ import nodeTest from "node:test";
 
 // Some distribution builds of Node leave out TypeScript support. The end-to-end alert tests still run there.
 const skip = process.features.typescript ? false : "this Node build cannot load TypeScript";
-const {alertRequest, deliver, nativeTarget} = skip ? {} : await import("../lib/alert-channels.ts");
+const {alertRequest, deliver, deliveryError, nativeTarget} = skip ? {} : await import("../lib/alert-channels.ts");
 const test = (name, run) => nodeTest(name, {skip}, run);
 
 const secret = "s".repeat(68);
@@ -13,6 +13,139 @@ const botToken = "123456789:" + "A".repeat(35);
 const message = {name: "Orders", id: "managed-1", dashboard: "https://backup.example.test/dashboard",
   event: {kind: "failed", execution: "nightly_01", since: "2026-06-30T02:00:00Z"}};
 const response = (status, body = "", headers = {}) => new Response(status === 204 ? null : body, {status, headers});
+const gotifyToken = "A" + "G".repeat(14);
+const pushoverToken = "P".repeat(30);
+const userKey = "U".repeat(30);
+const gotifySettings = {serverURL: "https://push.example.test/gotify/", appToken: gotifyToken};
+const pushoverSettings = {appToken: pushoverToken, userKey};
+const ntfyServer = "https://ntfy.example.test/";
+const ntfyTopic = "orders-TestOnly-8432";
+const ntfyToken = "tk_" + "N".repeat(29);
+const ntfySettings = {serverURL: ntfyServer, topic: ntfyTopic};
+
+test("ntfy validates its HTTPS publishing origin, topic and optional authentication", () => {
+  const target = nativeTarget("ntfy", {...ntfySettings, bearer: ntfyToken});
+  assert.deepEqual(target, {channel: "ntfy", webhook: ntfyServer, topic: ntfyTopic, bearer: ntfyToken});
+  assert.deepEqual(nativeTarget("ntfy", target), target);
+  assert.deepEqual(nativeTarget("ntfy", {...ntfySettings, username: "operator", password: "secret:ñ"}),
+    {channel: "ntfy", webhook: ntfyServer, topic: ntfyTopic, username: "operator", password: "secret:ñ"});
+  assert.deepEqual(nativeTarget("ntfy", ntfySettings), {channel: "ntfy", webhook: ntfyServer, topic: ntfyTopic});
+  for (const input of [
+    {serverURL: ntfyServer.replace("https:", "http:")}, {serverURL: ntfyServer + "channel"},
+    {serverURL: ntfyServer + "?auth=fixture"}, {serverURL: ntfyServer + "#"}, {serverURL: "https://user@ntfy.example.test/"},
+    {serverURL: "https://ntfy.example.test:8443"}, {topic: "bad/topic"}, {topic: ""}, {topic: "x".repeat(65)},
+    {bearer: "bad token"}, {bearer: ntfyToken, username: "operator", password: "password"},
+    {username: "operator"}, {password: "password"}, {username: "bad:name", password: "password"},
+    {username: "operator", password: "bad\npassword"},
+  ]) assert.throws(() => nativeTarget("ntfy", {...ntfySettings, ...input}), /ntfy/i);
+});
+
+test("ntfy publishes redacted JSON to the server root with severity and header-only auth", () => {
+  const target = nativeTarget("ntfy", {...ntfySettings, bearer: ntfyToken});
+  const requests = ["failed", "stale", "test", "quota-recovered"].map(kind =>
+    alertRequest(target, {...message, event: {...message.event, kind, workerToken: "private worker token"}}, "k"));
+  assert.deepEqual(requests.map(({body}) => body.priority), [5, 4, 3, 2]);
+  const [request] = requests;
+  assert.equal(request.url, ntfyServer);
+  assert.equal(request.headers.Authorization, "Bearer " + ntfyToken);
+  assert.equal(request.body.topic, ntfyTopic);
+  assert.equal(request.body.click, message.dashboard);
+  assert.match(request.body.message, /Orders[\s\S]*nightly_01/);
+  assert.doesNotMatch(JSON.stringify(request.body), /private worker token|tk_N/);
+  const basic = nativeTarget("ntfy", {...ntfySettings, username: "operator", password: "secret:ñ"});
+  assert.equal(alertRequest(basic, message, "k").headers.Authorization, "Basic " + Buffer.from("operator:secret:ñ").toString("base64"));
+  assert.equal(alertRequest(nativeTarget("ntfy", ntfySettings), message, "k").headers.Authorization, undefined);
+});
+
+test("ntfy retries rate limits and requires a confirmation for its selected topic", async () => {
+  const request = alertRequest(nativeTarget("ntfy", ntfySettings), message, "k");
+  const confirmed = () => response(200, JSON.stringify({event: "message", id: "mock-delivery", topic: ntfyTopic}));
+  const run = async replies => {
+    const waits = [];
+    const result = await deliver(request, {fetch: async (_, init) => {
+      assert.equal(init.redirect, "error");
+      return replies.shift()();
+    }, sleep: async ms => {waits.push(ms);}});
+    return {...result, waits};
+  };
+  assert.deepEqual(await run([confirmed]), {delivered: true, status: 200, attempts: 1, waits: []});
+  assert.deepEqual(await run([() => response(429, "", {"retry-after": "1"}), confirmed]),
+    {delivered: true, status: 200, attempts: 2, waits: [1000]});
+  assert.deepEqual(await run([() => response(401, ntfyTopic)]), {delivered: false, status: 401, attempts: 1, waits: []});
+  assert.deepEqual(await run([() => response(200, '{"event":"message","id":"mock-delivery","topic":"different"}')]),
+    {delivered: false, status: 200, attempts: 1, waits: []});
+  assert.doesNotMatch(deliveryError("ntfy", 401), new RegExp(ntfyTopic));
+});
+
+test("Gotify validates and round-trips a server URL and app token", () => {
+  const target = nativeTarget("gotify", gotifySettings);
+  assert.deepEqual(target, {channel: "gotify", webhook: "https://push.example.test/gotify/message", appToken: gotifyToken});
+  assert.deepEqual(nativeTarget("gotify", target), target);
+  for (const serverURL of ["http://push.example.test", "https://user@push.example.test", "https://push.example.test:8040",
+    "https://push.example.test?token=x", "https://push.example.test/#x"]) {
+    assert.throws(() => nativeTarget("gotify", {...gotifySettings, serverURL}), /Gotify server/i);
+  }
+  assert.throws(() => nativeTarget("gotify", {...target, webhook: "https://push.example.test/admin"}), /Gotify server/i);
+  assert.throws(() => nativeTarget("gotify", {...gotifySettings, appToken: "bad token"}), /Gotify application token/i);
+});
+
+test("Pushover validates credentials and always targets its fixed API", () => {
+  const target = nativeTarget("pushover", {...pushoverSettings, webhook: "https://push.example.test/"});
+  assert.deepEqual(target, {channel: "pushover", webhook: "https://api.pushover.net/1/messages.json", ...pushoverSettings});
+  assert.deepEqual(nativeTarget("pushover", target), target);
+  for (const settings of [{...pushoverSettings, appToken: "wrong"}, {...pushoverSettings, userKey: "bad-key"}]) {
+    assert.throws(() => nativeTarget("pushover", settings), /Pushover (application token|user or group key)/i);
+  }
+});
+
+test("push adapters send only selected alert fields at provider-specific priorities", () => {
+  const event = {...message.event, internalError: "raw database error", managementToken: "private token"};
+  for (const [channel, settings, priorities] of [["gotify", gotifySettings, [8, 5, 2, 2]], ["pushover", pushoverSettings, [1, 0, -1, -1]]]) {
+    const target = nativeTarget(channel, settings);
+    const requests = ["failed", "stale", "test", "quota-recovered"].map(kind =>
+      alertRequest(target, {...message, event: {...event, kind}}, "key-1"));
+    assert.deepEqual(requests.map(({body}) => body.priority), priorities);
+    const [{body, headers, url}] = requests;
+    assert.equal(url, target.webhook);
+    assert.match(body.title, /Backup failed/);
+    assert.match(body.message, /Orders[\s\S]*nightly_01/);
+    assert.doesNotMatch(JSON.stringify(body), /raw database error|private token/);
+    if (channel === "gotify") {
+      assert.equal(headers["X-Gotify-Key"], gotifyToken);
+      assert.equal(JSON.stringify(body).includes(gotifyToken), false);
+      assert.match(body.message, /backup\.example\.test/);
+    } else {
+      assert.equal(body.token, pushoverToken);
+      assert.equal(body.user, userKey);
+      assert.equal(body.url, message.dashboard);
+    }
+  }
+});
+
+test("push provider failures are bounded and never expose response bodies", async () => {
+  const gotify = alertRequest(nativeTarget("gotify", gotifySettings), message, "k");
+  const pushover = alertRequest(nativeTarget("pushover", pushoverSettings), message, "k");
+  const run = (request, fetch, sleep = async () => {}) => deliver(request, {fetch, sleep});
+  assert.deepEqual(await run(gotify, async () => response(200)), {delivered: true, status: 200, attempts: 1});
+  assert.deepEqual(await run(gotify, async () => response(401, gotifyToken)), {delivered: false, status: 401, attempts: 1});
+  assert.deepEqual(await run(gotify, async (_, init) => {
+    assert.ok(init.signal instanceof AbortSignal);
+    throw new DOMException(gotifyToken, "TimeoutError");
+  }), {delivered: false, status: 0, attempts: 1});
+  assert.deepEqual(await run(gotify, async () => response(503)), {delivered: false, status: 503, attempts: 3});
+  assert.deepEqual(await run(pushover, async () => response(400, pushoverToken)), {delivered: false, status: 400, attempts: 1});
+  assert.match(deliveryError("pushover", 400), /application token and user or group key/i);
+  for (const body of ["invalid", '{"status":0}', "{}"]) {
+    assert.deepEqual(await run(pushover, async () => response(200, body)), {delivered: false, status: 200, attempts: 1});
+  }
+  const replies = [response(429, "", {"retry-after": "1"}), response(200, '{"status":1}')];
+  assert.deepEqual(await run(pushover, async () => replies.shift(), async ms => assert.equal(ms, 1000)),
+    {delivered: true, status: 200, attempts: 2});
+  const reset = String(Math.ceil(Date.now() / 1000) + 3600);
+  assert.deepEqual(await run(pushover, async () => response(429, '{"status":0}', {"x-limit-app-reset": reset}),
+    async () => assert.fail("a monthly quota reset must not trigger immediate retries")),
+    {delivered: false, status: 429, attempts: 1});
+});
 
 test("native channel settings accept only the provider's own endpoints", () => {
   assert.deepEqual(nativeTarget("discord", {webhook: discord}), {channel: "discord", webhook: discord});

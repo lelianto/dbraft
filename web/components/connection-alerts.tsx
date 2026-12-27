@@ -24,6 +24,7 @@ export function ConnectionAlerts({database, scheduledAge}: {database: string; sc
   const url = databaseURL("/api/connections/notifications", database);
   const [settings, setSettings] = useState<Settings>();
   const [picked, setPicked] = useState<AlertChannel>();
+  const [ntfyAuth, setNtfyAuth] = useState<"none" | "bearer" | "basic">("none");
   const [saves, setSaves] = useState(0);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -68,7 +69,14 @@ export function ConnectionAlerts({database, scheduledAge}: {database: string; sc
     void update({
       action: "save",
       channel,
-      ...(channel === "telegram" ? {botToken: data.get("botToken"), chatId: data.get("chatId")} : {webhook: data.get("webhook")}),
+      ...(channel === "telegram" && {botToken: data.get("botToken"), chatId: data.get("chatId")}),
+      ...((channel === "gotify" || channel === "ntfy") && {serverURL: data.get("serverURL")}),
+      ...(channel === "ntfy" && {topic: data.get("topic"),
+        ...(ntfyAuth === "bearer" && {bearer: data.get("bearer")}),
+        ...(ntfyAuth === "basic" && {username: data.get("username"), password: data.get("password")})}),
+      ...((channel === "gotify" || channel === "pushover") && {appToken: data.get("appToken")}),
+      ...(channel === "pushover" && {userKey: data.get("userKey")}),
+      ...((channel === "webhook" || channel === "discord" || channel === "slack") && {webhook: data.get("webhook")}),
       ...(channel === "webhook" && {bearer: data.get("bearer")}),
       maxAgeSeconds: age ? Number(age) * 60 : undefined,
       quotaWarningPercent: warn ? Number(warn) : undefined,
@@ -103,8 +111,40 @@ export function ConnectionAlerts({database, scheduledAge}: {database: string; sc
         <label className="grid gap-1">Chat ID
           <input className={field} name="chatId" autoComplete="off" required maxLength={33} placeholder="-1001234567890 or @channel" disabled={busy}/>
         </label>
-      </> : <label className="grid gap-1">{channel === "webhook" ? "Webhook URL" : `${channelName(channel)} webhook URL`}
+      </> : (channel === "webhook" || channel === "discord" || channel === "slack") && <label className="grid gap-1">{channel === "webhook" ? "Webhook URL" : `${channelName(channel)} webhook URL`}
         <input key={channel} className={field} name="webhook" type="password" autoComplete="off" required disabled={busy}/>
+      </label>}
+      {(channel === "gotify" || channel === "ntfy") && <label className="grid gap-1">{channelName(channel)} server URL
+        <input key={channel} className={field} name="serverURL" type="url" autoComplete="off" placeholder={`https://${channel}.example.com`} required disabled={busy}/>
+      </label>}
+      {channel === "ntfy" && <>
+        <label className="grid gap-1">ntfy topic
+          <input className={field} name="topic" type="password" autoComplete="off" required maxLength={64} disabled={busy}/>
+        </label>
+        <label className="grid gap-1">ntfy authentication
+          <select className={field} value={ntfyAuth} onChange={event => setNtfyAuth(event.target.value as typeof ntfyAuth)} disabled={busy}>
+            <option value="none">None</option>
+            <option value="bearer">Access token</option>
+            <option value="basic">Username and password</option>
+          </select>
+        </label>
+        {ntfyAuth === "bearer" && <label className="grid gap-1">ntfy access token
+          <input className={field} name="bearer" type="password" autoComplete="off" required disabled={busy}/>
+        </label>}
+        {ntfyAuth === "basic" && <>
+          <label className="grid gap-1">ntfy username
+            <input className={field} name="username" autoComplete="off" required disabled={busy}/>
+          </label>
+          <label className="grid gap-1">ntfy password
+            <input className={field} name="password" type="password" autoComplete="off" required disabled={busy}/>
+          </label>
+        </>}
+      </>}
+      {(channel === "gotify" || channel === "pushover") && <label className="grid gap-1">Application token
+        <input key={channel} className={field} name="appToken" type="password" autoComplete="off" required disabled={busy}/>
+      </label>}
+      {channel === "pushover" && <label className="grid gap-1">User or group key
+        <input className={field} name="userKey" type="password" autoComplete="off" required disabled={busy}/>
       </label>}
       {channel === "webhook" && <label className="grid gap-1">Webhook bearer token (optional)
         <input className={field} name="bearer" type="password" autoComplete="off" disabled={busy}/>

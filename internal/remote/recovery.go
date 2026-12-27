@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -24,6 +25,8 @@ type Manifest struct {
 	SHA256     string
 	VerifiedAt time.Time
 	KeyID      string `json:",omitempty"`
+	// Omission preserves the bytes authenticated by older manifest signatures.
+	Compression *backup.Compression `json:",omitempty"`
 }
 
 func Verify(ctx context.Context, m Manifest) error {
@@ -38,7 +41,8 @@ func Verify(ctx context.Context, m Manifest) error {
 }
 func validArchiveManifest(m Manifest) bool {
 	if !strings.HasSuffix(m.Path, ".age") ||
-		!remotePattern.MatchString(strings.TrimSuffix(m.Path, ".age")) || m.Bytes <= 0 || len(m.SHA256) != 64 {
+		!remotePattern.MatchString(strings.TrimSuffix(m.Path, ".age")) || m.Bytes <= 0 || len(m.SHA256) != 64 ||
+		(m.Compression != nil && !m.Compression.Valid()) {
 		return false
 	}
 	switch m.Version {
@@ -107,6 +111,37 @@ type decryptSource struct {
 }
 
 func (s decryptSource) Export(ctx context.Context, w io.Writer) error {
+	if s.m.Compression == nil || s.m.Compression.Method != "gzip" {
+		return s.decrypt(ctx, w)
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	r, p := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := s.decrypt(ctx, p)
+		_ = p.CloseWithError(err)
+		done <- err
+	}()
+
+	z, err := gzip.NewReader(r)
+	if err == nil {
+		_, err = io.Copy(w, z)
+		_ = z.Close()
+	}
+	_ = r.Close()
+	if err != nil {
+		cancel()
+	}
+	decryptErr := <-done
+	if err != nil {
+		return fmt.Errorf("decompress backup: %w", err)
+	}
+	return decryptErr
+}
+
+func (s decryptSource) decrypt(ctx context.Context, w io.Writer) error {
 	backend, key, err := archiveLocation(s.m.Path)
 	if err != nil {
 		return err
@@ -135,7 +170,13 @@ func (s decryptSource) Export(ctx context.Context, w io.Writer) error {
 	_ = input.Close()
 	done := make(chan error, 1)
 	go func() {
-		_, err := io.Copy(feed, io.TeeReader(reader, c))
+		_, err := io.CopyN(feed, io.TeeReader(reader, c), s.m.Bytes)
+		if err == nil {
+			_, overflow := io.CopyN(io.Discard, reader, 1)
+			if overflow != io.EOF {
+				err = errors.New("download exceeds manifest size or could not be verified")
+			}
+		}
 		_ = feed.Close()
 		done <- err
 	}()

@@ -2,7 +2,9 @@
 
 ## Unreleased
 
+- Added Context Timeline for local Codex and Claude Code sessions. Browse Git-linked checkpoints under Agents, or use local read-only MCP to find evidence and prepare a handoff. [Context Timeline setup](https://github.com/lelianto/dbraft/blob/main/docs/context-quickstart.md)
 - Added Discord, Slack, and Telegram alerts to personal Google workspaces. Operators approve each service with `DBRAFT_ALERT_HOSTS`, and other webhook hosts stay unavailable in this mode.
+- Added link previews with a title, description, and image for the landing page and changelog.
 
 ## v0.5.0 (2026-12-25)
 

@@ -1,0 +1,20 @@
+{
+  "name": "DBRaft",
+  "website": "https://dbraft.com/",
+  "repository": "https://github.com/lelianto/dbraft",
+  "license": "MIT",
+  "discovery": {
+    "documentationIndex": "https://dbraft.com/llms.txt",
+    "agentCard": "https://dbraft.com/.well-known/agent-card.json",
+    "mcpMetadata": "https://dbraft.com/.well-known/mcp.json",
+    "securityContact": "https://dbraft.com/.well-known/security.txt"
+  },
+  "installation": {
+    "binaryGuide": "https://github.com/lelianto/dbraft/blob/main/docs/installation.md",
+    "npm": {
+      "packageName": "@dbraft/cli",
+      "status": "local-staging",
+      "guide": "https://github.com/lelianto/dbraft/blob/main/docs/npm-cli-plan.md"
+    }
+  }
+}

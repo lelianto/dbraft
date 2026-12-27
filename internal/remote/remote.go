@@ -69,6 +69,21 @@ func Run(ctx context.Context, src backup.Source, recipient, destination, name st
 
 // RunWithUploadCheck records the upload boundary before the first remote side effect.
 func RunWithUploadCheck(ctx context.Context, src backup.Source, recipient, destination, name string, beforeUpload func() error) (backup.Result, error) {
+	return RunWithOptions(ctx, src, recipient, destination, name, RunOptions{BeforeUpload: beforeUpload})
+}
+
+type RunOptions struct {
+	BeforeUpload func() error
+	// BeforeUploadResult runs before any remote write and receives ciphertext metadata.
+	BeforeUploadResult func(backup.Result) error
+	Compression        *backup.Compression
+}
+
+// RunWithOptions exports and verifies an encrypted backup and signs its metadata.
+func RunWithOptions(ctx context.Context, src backup.Source, recipient, destination, name string, opts RunOptions) (backup.Result, error) {
+	if opts.Compression != nil && !opts.Compression.Valid() {
+		return backup.Result{}, errors.New("invalid backup compression metadata")
+	}
 	if !recipientPattern.MatchString(recipient) {
 		return backup.Result{}, errors.New("native age public recipient required")
 	}
@@ -95,8 +110,13 @@ func RunWithUploadCheck(ctx context.Context, src backup.Source, recipient, desti
 	if err != nil {
 		return backup.Result{}, err
 	}
-	if beforeUpload != nil {
-		if err := beforeUpload(); err != nil {
+	if opts.BeforeUpload != nil {
+		if err := opts.BeforeUpload(); err != nil {
+			return backup.Result{}, err
+		}
+	}
+	if opts.BeforeUploadResult != nil {
+		if err := opts.BeforeUploadResult(backup.Result{Path: target, Bytes: result.Bytes, SHA256: result.SHA256}); err != nil {
 			return backup.Result{}, err
 		}
 	}
@@ -106,7 +126,7 @@ func RunWithUploadCheck(ctx context.Context, src backup.Source, recipient, desti
 		return backup.Result{}, fmt.Errorf("encrypted upload failed: %w", err)
 	}
 	result.Path = target
-	m := Manifest{Path: target, Bytes: result.Bytes, SHA256: result.SHA256}
+	m := Manifest{Path: target, Bytes: result.Bytes, SHA256: result.SHA256, Compression: opts.Compression}
 	keys.prepare(&m)
 	workflow.Stage("verify")
 	if err := verifyBytes(ctx, m); err != nil {

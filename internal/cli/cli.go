@@ -71,6 +71,12 @@ func run() error {
 	if mode == "backup" {
 		return runBackup(os.Args[2:])
 	}
+	if mode == "context" {
+		return runContext(os.Args[2:])
+	}
+	if mode == "mcp" {
+		return runContextMCP(os.Args[2:])
+	}
 	if mode == "check-config" {
 		return runCheckConfig(os.Args[2:])
 	}
@@ -78,7 +84,7 @@ func run() error {
 		return serve()
 	}
 	if mode == "check-schedule" {
-		return checkSchedule(os.Args[2:])
+		return checkSchedule(os.Args[2:], os.Stdout)
 	}
 	if mode == "verify" || mode == "restore-archive" {
 		return runRecovery(mode)
@@ -111,6 +117,7 @@ func run() error {
 	in := fs.String("input", "", "existing local export")
 	out := fs.String("output", "", "new local backup file")
 	dumpOptions := registerDumpFlags(fs, isPostgresSource(mode))
+	compression := registerCompressionFlags(fs)
 	if err := fs.Parse(os.Args[2:]); err != nil {
 		return err
 	}
@@ -125,6 +132,11 @@ func run() error {
 			return err
 		}
 	}
+	profile, err := parseCompression(compression.mode, compression.level)
+	if err != nil {
+		return err
+	}
+	src, _ = compressSource(src, profile)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	progress("Writing local %s backup to %q.\n", mode, *out)
@@ -136,6 +148,10 @@ func run() error {
 }
 func Main() {
 	if err := run(); err != nil && !errors.Is(err, flag.ErrHelp) {
+		var childStatus contextRunExit
+		if errors.As(err, &childStatus) {
+			os.Exit(int(childStatus))
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -145,6 +161,11 @@ func Main() {
 var version string
 
 func printVersion() error {
+	_, err := fmt.Fprintf(os.Stdout, "DBRaft %s\n", buildVersion())
+	return err
+}
+
+func buildVersion() string {
 	selected := version
 	if selected == "" {
 		selected = "devel"
@@ -152,8 +173,7 @@ func printVersion() error {
 			selected = info.Main.Version
 		}
 	}
-	_, err := fmt.Fprintf(os.Stdout, "DBRaft %s\n", selected)
-	return err
+	return selected
 }
 
 func progress(format string, args ...any) {
@@ -176,6 +196,7 @@ func runRemote(mode string) error {
 	name := fs.String("name", "", "unique encrypted backup name ending in .age")
 	metadata := fs.String("metadata", "", "include provider inventory in an encrypted ZIP: supabase, neon, or mongodb")
 	dumpOptions := registerDumpFlags(fs, isPostgresSource(mode))
+	compression := registerCompressionFlags(fs)
 	if err := fs.Parse(os.Args[2:]); err != nil {
 		return err
 	}
@@ -186,6 +207,11 @@ func runRemote(mode string) error {
 	if err != nil {
 		return err
 	}
+	profile, err := parseCompression(compression.mode, compression.level)
+	if err != nil {
+		return err
+	}
+	src, manifestCompression := compressSource(src, profile)
 	src, err = withProviderMetadata(src, mode, *metadata)
 	if err != nil {
 		return err
@@ -193,7 +219,7 @@ func runRemote(mode string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	progress("Exporting and encrypting %s.\n", mode)
-	result, err := remote.Run(ctx, src, config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), *name)
+	result, err := remote.RunWithOptions(ctx, src, config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), *name, remote.RunOptions{Compression: manifestCompression})
 	if err != nil {
 		return err
 	}
@@ -262,7 +288,12 @@ func serve() error {
 	if !validSource(source) {
 		return fmt.Errorf("DBRAFT_SOURCE must be postgres, supabase, mongo, sqlite, mysql, or mariadb")
 	}
-	schedule, err := scheduler.Parse(config.Env("SCHEDULE_CRON"), config.Env("SCHEDULE_INTERVAL"), config.Env("SCHEDULE_TIMEZONE"))
+	profile, err := parseCompression(config.Env("COMPRESSION"), config.Env("COMPRESSION_LEVEL"))
+	if err != nil {
+		return err
+	}
+	src, manifestCompression := compressSource(databaseSource(source), profile)
+	schedule, err := workerSchedule()
 	if err != nil {
 		return err
 	}
@@ -291,7 +322,8 @@ func serve() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	w, err := worker.NewWithContext(ctx, config.Env("WORKER_TOKEN"), stateDir, func(ctx context.Context, id string, beforeUpload func() error) error {
-		_, e := remote.RunWithUploadCheck(ctx, databaseSource(config.Env("SOURCE")), config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), id+".age", beforeUpload)
+		_, e := remote.RunWithOptions(ctx, src, config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), id+".age",
+			remote.RunOptions{BeforeUpload: beforeUpload, Compression: manifestCompression})
 		return e
 	})
 	if err != nil {
@@ -344,7 +376,7 @@ func serve() error {
 		case <-ctx.Done():
 			return
 		case <-done:
-			schedule.Run(ctx, w.RunScheduled)
+			w.RunSchedule(schedule)
 		}
 	}()
 	scanDone := make(chan struct{})

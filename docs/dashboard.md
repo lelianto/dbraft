@@ -4,7 +4,21 @@ For a step-by-step walkthrough, see [Panduan koneksi database dan Google Drive](
 
 Use Node 22.13 or later. From `web`, run `npm ci` and `npm run dev`. Set `DBRAFT_DASHBOARD_PASSWORD` to a random ASCII secret of at least 32 characters and `DBRAFT_DASHBOARD_ORIGIN` to the exact HTTPS origin in deployment. Use HTTPS and restrict access to the dashboard. Sign in with the username `admin`.
 
+Open **Agents → Context Timeline** to browse saved coding-agent checkpoints, search their evidence, and copy a handoff preview. This section uses a context project independently of the database selector. See [dashboard context storage and workspace setup](context-quickstart.md#context-timeline-di-dashboard).
+
 Set `DBRAFT_PUBLIC_LANDING=1` to serve the open-source project landing page at `/`. The dashboard moves to `/dashboard` and keeps its authentication requirement. With a Google sign-in gateway, allow visitors to reach the landing page, `/changelog`, the files under `/brand/`, and Next.js static assets. Require a Google operator session on `/dashboard` and the dashboard APIs, then forward the application credential over the private upstream connection.
+
+Shared links to the landing page and `/changelog` show a preview card. Crawlers must be able to read `robots.txt` rules that allow those pages. oauth2-proxy answers `/robots.txt` itself with `Disallow: /`, which stops crawlers that follow it from loading the preview and keeps the site out of search results. Answer that path before oauth2-proxy, for example in the Caddy site block:
+
+```caddyfile
+handle /robots.txt {
+	respond "User-agent: *
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /oauth2/
+"
+}
+```
 
 The release history at `/changelog` is public in every mode, including when the landing page is off. It is rendered from `CHANGELOG.md` when the dashboard is built and contains no workspace data, so build the dashboard from a full checkout.
 
@@ -32,7 +46,7 @@ Set `DBRAFT_MANAGEMENT_STATE_DIR` to a private persistent directory. Create a de
 | Connect Google Drive | Set `DBRAFT_GOOGLE_CLIENT_ID` and `DBRAFT_GOOGLE_CLIENT_SECRET` through the secret manager. Register `<dashboard HTTPS origin>/api/connections/google/callback` on a Google OAuth web client. The dashboard connects with the `drive.file` scope. [OAuth web-server flow](https://developers.google.com/identity/protocols/oauth2/web-server) |
 | S3 or S3-compatible storage | Supply bucket credentials in the dashboard. For a custom S3 endpoint, add its exact HTTPS authority to `DBRAFT_S3_ENDPOINT_HOSTS`. Use a pre-created bucket with access limited to the backup prefix. |
 | SendMQ scheduled backups | Set `DBRAFT_MANAGED_TRIGGER_ORIGIN` to the dedicated public HTTPS origin and use the [delivery-only proxy](../deploy/managed-trigger.caddy). Keep the dashboard sign-in, database, and management routes private. |
-| Backup alerts | Set `DBRAFT_ALERT_HOSTS` to a comma-separated list of permitted HTTPS hostnames. Add `discord.com`, `hooks.slack.com`, or `api.telegram.org` to offer those [channels](management.md#alert-channels). Use independent monitoring to detect a dashboard host outage. |
+| Backup alerts | Set `DBRAFT_ALERT_HOSTS` to a comma-separated list of permitted HTTPS hostnames. See the [supported channels and required hosts](management.md#alert-channels). Use independent monitoring to detect a dashboard host outage. |
 | PostgreSQL trust store | Optionally set `DBRAFT_POSTGRES_CA_FILE` to the host CA bundle. Supply a provider-specific PEM CA in the connection form where required. |
 
 ## Work from the dashboard
@@ -41,7 +55,7 @@ Set `DBRAFT_MANAGEMENT_STATE_DIR` to a private persistent directory. Create a de
 2. Generate and download an age identity or enter an existing public recipient. Store the identity separately. Select an existing remote, link Google Drive, or connect an S3 bucket. The worker keeps each connection’s archives in its own prefix. Use **Add another destination** to keep existing recovery points accessible while creating a separate backup destination for the same database.
 3. Save a scoped SendMQ key and use **Schedules** for recurring runs. **Run backup** accepts an execution ID, which is also the archive name prefix, and an optional timeout. In **Backup tools**, run the configuration check, download a local database dump, or copy an existing dump locally without sending the file to the server.
 4. In **Restore and verify archives**, select a recovery point or a local signed manifest. Verify the manifest, download a decrypted dump, or restore using the age identity into a separate empty managed database. PostgreSQL uses a single restore transaction. MongoDB can leave partial data on a failed restore, so use a disposable target. A logical database restore does not restore the provider's non-database services. [Recovery](recovery.md)
-5. In **Retention**, set the age limit and minimum copies, and optionally keep [daily, weekly, monthly, and yearly copies](management.md#tiered-retention). Preview the saved rule, select verified candidates, and type `DELETE`. The worker rechecks eligibility immediately before removal. A provider failure stops the batch and reports completed and unresolved backup IDs. In **External backup alerts**, choose Discord, Slack, Telegram, or a webhook, save it, and send a test. Age-based alerts use successful SendMQ deliveries and are enabled by setting a maximum backup age.
+5. In **Retention**, set the age limit and minimum copies, and optionally keep [daily, weekly, monthly, and yearly copies](management.md#tiered-retention). Preview the saved rule, select verified candidates, and type `DELETE`. The worker rechecks eligibility immediately before removal. A provider failure stops the batch and reports completed and unresolved backup IDs. In **External backup alerts**, choose an [approved channel](management.md#alert-channels), save it, and send a test. Age-based alerts use successful SendMQ deliveries and are enabled by setting a maximum backup age.
 
 For a managed connection backed by Google Drive, **Open in Google Drive** appears in **Backup storage** and **Recovery** when the folder can be resolved. It opens the existing folder in a new tab and uses your Google account's existing access.
 

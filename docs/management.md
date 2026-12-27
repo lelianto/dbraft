@@ -10,6 +10,7 @@ Set `?database=<id>` on every database-scoped request. A single configured datab
 | `GET /api/manage?view=history&page=1` | Import execution records into the database's SQLite history and return 20 records per page |
 | `GET /api/manage?view=alerts` | List up to 50 recent failures and stalled executions for the selected worker |
 | `GET /api/manage?view=storage` | Read the configured remote account's live quota |
+| `GET /api/storage-history?database=<id>&days=30&timezone=UTC` | Read sampled storage trends for one connection, grouped by destination |
 | `GET /api/manage?view=policy` | Read the policy, defaulting to 30 days and two verified copies |
 | `GET /api/manage?view=integrity` | Read the last persisted destination integrity scan summary for the selected connection |
 | `POST /api/manage` with `{"action":"integrity-scan","limit":1000}` | Run a full destination integrity scan (1–20000 backup IDs) and return the report |
@@ -34,6 +35,23 @@ Send `action: "create"` with an EventBridge-style `expression` and IANA `timezon
 
 Storage quota describes the rclone account. Retention and recovery scan only the configured database's folder. Verification can take up to five minutes per request. Manual backup requests also accept `timeoutSeconds` from 1 to 7200. See [recovery operations](recovery.md) for retention safeguards and recovery options.
 
+## Retention templates
+
+In the dashboard's Retention view, create a named template with days to keep, minimum verified copies, and optional retention tiers. Select a connection and apply a template version to copy those settings to its policy. Confirm replacement when the connection already has a policy. To switch back to manual settings, edit the policy and confirm replacing its applied template.
+
+Edits create a new version. Connections keep the version they received, including after the workspace template is deleted. Select and apply the new version to update a connection. Connection policy history shows the stored settings and template version for recent changes. Applying a template saves policy settings only. Use **Preview retention** to see eligible backups and enter **DELETE** to confirm removal.
+
+| Request | Purpose |
+| --- | --- |
+| `GET /api/manage?view=retention-templates` | List workspace templates |
+| `POST /api/manage` with `action: "retention-template-create"` and `name`, `days`, `minKeep`, optional `gfs` | Create version 1 |
+| `POST /api/manage` with `action: "retention-template-update"`, current `id` and `version`, and the complete new settings | Publish the next version |
+| `POST /api/manage` with `action: "retention-template-delete"` and current `id` and `version` | Delete the template from the workspace |
+| `POST /api/manage?database=<id>` with `action: "retention-template-apply"`, template `id` and `version` | Save the selected version for a connection. Use `replace: true` to replace an existing policy |
+| `GET /api/manage?database=<id>&view=retention-policy-history` | Show the latest 25 recorded policy changes |
+
+Use `replace: true` with `retention-policy` to replace a policy applied from a template. A stale template version returns HTTP 409. Template changes and explicit apply actions are audited by ID and version.
+
 ## Tiered retention
 
 Grandfather-father-son tiers keep older recovery points in addition to the age limit and minimum copies:
@@ -49,9 +67,25 @@ A backup becomes a deletion candidate only when it is older than `days`, outside
 
 Omit `gfs` to leave saved tiers unchanged. Send `"gfs": null` to remove them. Deletion always needs a preview selection and `DELETE`. A worker older than the dashboard refuses tiered previews and deletions, so update both together.
 
+## Backup calendar
+
+Open **Calendar** to review day, week, or month views across connections. The calendar initially uses the browser timezone. Enter an IANA timezone to change the date boundaries. Weeks start on Monday. Use the connection filter or pagination to review longer execution histories.
+
+The calendar combines recorded runs with upcoming slots from active worker schedules. A slot in the current worker schedule that has no execution record after one minute appears as **Missed**. The calendar keeps recorded runs after a restart and does not infer previous schedules or SendMQ delivery slots. During a worker outage, its entries are marked unavailable and other connections remain visible.
+
+Open **Details** for an execution record. **Recovery** opens a successful backup on its connection, where you can verify the encrypted archive and download the signed manifest.
+
+`GET /api/calendar` accepts `date` (YYYY-MM-DD), `view` (`day`, `week`, or `month`), `timezone`, and `page` for connection pages. To page through runs for a single connection, pass `database` and the last event’s `at` and `id` as `after` and `afterId`. Response time ranges are inclusive at `from` and exclusive at `to`.
+
+## Storage usage history
+
+The Overview shows backup growth for the selected connection. Choose a 7, 30, or 90-day window and a destination when the connection has used several. The dashboard uses the browser timezone. API clients can select an IANA `timezone` for calendar-day boundaries and choose `days=7`, `days=30`, or `days=90`. Timestamps are UTC.
+
+The dashboard checks for a sample on startup and every 15 minutes. It reads managed storage directly through rclone and uses the storage endpoint for externally managed workers. It saves the first available sample per UTC day and destination in the connection's SQLite state, up to 90 days and 180 samples per connection. Each sample estimates the size and count of archive and manifest objects in the configured backup folder. Quota fields come from the provider and may describe the whole remote account. A `null` field means the measurement was unavailable. The dashboard retries on the next check if no measurements were available. Older external workers can supply combined backup bytes and quota. Archive bytes, manifest bytes, and object count require an updated external worker.
+
 ## Alert channels
 
-Save a destination with `{"action":"save","channel":"<channel>"}` and the fields below. Every host must be listed in `DBRAFT_ALERT_HOSTS`. Personal Google workspaces offer only Discord, Slack, and Telegram, and ignore other hosts in that list.
+Save a destination with `{"action":"save","channel":"<channel>"}` and the fields below. Every host must be listed in `DBRAFT_ALERT_HOSTS`. Personal Google workspaces offer Discord, Slack, Telegram, and Pushover when their respective hosts are approved.
 
 | `channel` | Fields | Host to approve |
 | --- | --- | --- |
@@ -59,7 +93,16 @@ Save a destination with `{"action":"save","channel":"<channel>"}` and the fields
 | `discord` | `webhook` from **Server settings > Integrations** | `discord.com` |
 | `slack` | `webhook` for an incoming webhook | `hooks.slack.com` |
 | `telegram` | `botToken` from BotFather, `chatId` as a number or public `@channel` | `api.telegram.org` |
+| `gotify` (self-hosted mode) | `serverURL` for the HTTPS server or base path, `appToken` from Gotify's Apps tab | The Gotify server hostname |
+| `pushover` | `appToken` from a registered application, `userKey` for a user or group | `api.pushover.net` |
+| `ntfy` (self-hosted mode) | `serverURL` for the HTTPS origin, `topic`, optional `bearer` or `username` and `password` | The ntfy server hostname |
 
 `maxAgeSeconds`, `quotaWarningPercent`, and `quotaCriticalPercent` apply to every channel. Credentials are encrypted with the managed key and never returned. The generic webhook receives JSON with `database`, `name`, `kind`, and event details.
+
+For Gotify, enter the base URL such as `https://gotify.example.com` or `https://gotify.example.com/gotify`. DBRaft appends `/message` and sends the application token in a header. Gotify uses priorities 8 for critical alerts, 5 for warnings, and 2 for informational or resolved alerts. [Gotify push message documentation](https://gotify.net/docs/pushmsg)
+
+Pushover uses priorities 1 for critical alerts, 0 for warnings, and -1 for informational or resolved alerts. Save the credentials and select **Send test notification** to confirm they work. Pushover quota responses with a future reset beyond the retry window end the current attempt. [Pushover Message API](https://pushover.net/api)
+
+For ntfy, enter the server origin such as `https://ntfy.example.com` and use a separate topic name. DBRaft sends the topic in the JSON request and credentials in the HTTPS authorization header. The topic is stored with the encrypted connection settings. Use an access-controlled topic for private alerts. ntfy priorities are 5 for critical alerts, 4 for warnings, 3 for informational alerts, and 2 for resolved alerts. [ntfy publishing documentation](https://docs.ntfy.sh/publish/)
 
 A delivery is tried up to three times for rate limits and server errors, waiting at most five seconds between tries. If it still fails, the next monitoring pass sends the incident again. An accepted incident is sent once per destination. `lastDelivery` in the `GET` response shows the latest attempt. Saving, testing, and disabling a destination are recorded in the audit log.

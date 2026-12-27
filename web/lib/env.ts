@@ -5,7 +5,7 @@ const hostOnly = new Set(["DATABASES_FILE", "STATE_DIR", "WORKER_TOKEN", "MANAGE
   "RCLONE_CONFIG", "NEON_PROJECT_ID", "NEON_API_KEY", "SUPABASE_API_TOKEN",
   "MANAGED_TRIGGER_ORIGIN", "S3_ENDPOINT_HOSTS"]);
 
-const workspaceAlertHosts = new Set(Object.values(nativeChannels).map(({host}) => host));
+const workspaceAlertHosts = new Set(Object.values(nativeChannels).flatMap(({host}) => host ? [host] : []));
 
 /** Prefer the new setting, including an explicitly empty value. */
 export function dbraftEnv(setting: string, legacyKey = `BACKUP_${setting}`): string | undefined {

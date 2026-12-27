@@ -1,11 +1,11 @@
 import Image from "next/image";
-import {CodeXml} from "lucide-react";
+import {ArrowRight, CodeXml} from "lucide-react";
 import {CopyCommand} from "./landing-copy";
 import {LandingWorkflow} from "./landing-workflow";
 import {PublicFooter, PublicHeader} from "./public-chrome";
 import {primaryButton, secondaryButton} from "../lib/dashboard-client";
 import {databaseBrands, databaseLogoPath} from "../lib/database-brands";
-import {guide, repository} from "../lib/project-links";
+import {contextGuide, contextPreview, guide, repository} from "../lib/project-links";
 import "../app/landing.css";
 
 const command = "dbraft postgres -output backups/postgres.dump";
@@ -15,6 +15,7 @@ export default function Landing({googleSignup = false}: {googleSignup?: boolean}
     <a className="skip-link" href="#landing-main">Skip to content</a>
     <PublicHeader>
       <a className="landing-nav-workflow" href="#workflow">Workflow</a>
+      <a className="landing-nav-agents" href="#local-agents">Local agents</a>
       <a className="landing-nav-docs" href={guide}>Docs</a>
       <a href="/changelog">Changelog</a>
       <a className="landing-nav-source" href={repository}>GitHub</a>
@@ -32,6 +33,7 @@ export default function Landing({googleSignup = false}: {googleSignup?: boolean}
               </a>
               <a className={secondaryButton} href={repository}><CodeXml size={17} aria-hidden="true"/>View source</a>
             </div>
+            <a className="landing-context-link" href="#local-agents">Using Codex or Claude Code? Explore Context Timeline <ArrowRight size={16} aria-hidden="true"/></a>
           </div>
           <LandingWorkflow/>
         </div>
@@ -67,6 +69,17 @@ export default function Landing({googleSignup = false}: {googleSignup?: boolean}
             <p>Mask data in isolation, resume from a checkpoint, and reconcile the target before switching the libpq route. Roll back when the verified state still matches.</p>
           </article>
         </div>
+      </section>
+      <section className="landing-section landing-container landing-agents" id="local-agents" aria-labelledby="landing-agents-heading">
+        <div>
+          <h2 id="landing-agents-heading">Keep your context when you switch coding agents</h2>
+          <p>Save checkpoints from local Codex and Claude Code sessions. Search previous decisions and test results, then give the next agent a short handoff tied to the Git commit.</p>
+          <p>Browse checkpoints in the dashboard or retrieve evidence through local, read-only MCP. Use the CLI for optional encrypted backups.</p>
+          <a className={secondaryButton} href={contextGuide}>Set up Context Timeline <ArrowRight size={16} aria-hidden="true"/></a>
+        </div>
+        <a className="landing-context-preview" href={contextPreview} aria-label="Open full-size Context Timeline preview">
+          <Image src={contextPreview} alt="DBRaft dashboard with Codex and Claude Code checkpoints and an open handoff mode picker" width={1440} height={1050} unoptimized/>
+        </a>
       </section>
       <section className="landing-section landing-container landing-start">
         <div>

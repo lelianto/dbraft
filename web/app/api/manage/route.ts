@@ -4,7 +4,9 @@ import {dbraftEnv} from "../../../lib/env";
 import {NextRequest, NextResponse} from "next/server";
 import {databaseFor, databases, RequestError} from "../../../lib/databases";
 import {checkOrigin, failure, json, readBody, workerManagement} from "../../../lib/management-http";
-import {history, maxHistoryPage, policy, policyQuery, savePolicy} from "../../../lib/management-state";
+import {history, maxHistoryPage} from "../../../lib/management-state";
+import {applyRetentionTemplate, createRetentionTemplate, deleteRetentionTemplate, listRetentionTemplates, policy,
+  policyQuery, retentionPolicyHistory, savePolicy, updateRetentionTemplate} from "../../../lib/retention-state";
 import {exportAuditCSV, queryAuditEventsAsync, recordAudit, type AuditOutcome} from "../../../lib/audit";
 import {workspaceHealthSummary} from "../../../lib/health-summary";
 import {legacyStorageUsage, storageUsage} from "../../../lib/storage-usage";
@@ -73,6 +75,9 @@ async function getWorkspace(req: NextRequest) {
     if (view === "health") {
       return json(await workspaceHealthSummary(query.get("database"), req.signal));
     }
+    if (view === "retention-templates") {
+      return json({items: listRetentionTemplates()});
+    }
     if (view === "integrity") {
       const db = databaseFor(query.get("database"));
       const response = await workerManagement(db, "integrity");
@@ -106,6 +111,8 @@ async function getWorkspace(req: NextRequest) {
       }
       case "policy":
         return json(policy(db));
+      case "retention-policy-history":
+        return json({items: retentionPolicyHistory(db)});
       default:
         throw new RequestError(400, "Unknown view");
     }
@@ -117,10 +124,32 @@ async function getWorkspace(req: NextRequest) {
 async function postWorkspace(req: NextRequest) {
   try {
     checkOrigin(req, "manage");
-    const db = databaseFor(req.nextUrl.searchParams.get("database"));
     const body = await readBody(req);
+    if (body.action === "retention-template-create") {
+      const template = createRetentionTemplate(body);
+      recordAudit("retention.template.create", template.id, `version=${template.version}`);
+      return json(template, 201);
+    }
+    if (body.action === "retention-template-update") {
+      const template = updateRetentionTemplate(body.id, body.version, body);
+      recordAudit("retention.template.update", template.id, `version=${template.version}`);
+      return json(template);
+    }
+    if (body.action === "retention-template-delete") {
+      const template = deleteRetentionTemplate(body.id, body.version);
+      recordAudit("retention.template.delete", template.id, `version=${template.version}`);
+      return json({deleted: true});
+    }
+    const db = databaseFor(req.nextUrl.searchParams.get("database"));
+    if (body.action === "retention-template-apply") {
+      if (!req.nextUrl.searchParams.get("database")) throw new RequestError(400, "Select a database for this template.");
+      const saved = applyRetentionTemplate(db, body.id, body.version, body.replace === true);
+      const {template} = saved;
+      recordAudit("retention.template.apply", db.id, `template=${template.id} version=${template.version}`);
+      return json(saved);
+    }
     if (body.action === "retention-policy") {
-      const {days, minKeep, gfs} = savePolicy(db, body.days, body.minKeep, body.gfs);
+      const {days, minKeep, gfs} = savePolicy(db, body.days, body.minKeep, body.gfs, body.replace === true);
       const tiers = gfs ? `${gfs.daily}d/${gfs.weekly}w/${gfs.monthly}m/${gfs.yearly}y ${gfs.timezone}` : "off";
       recordAudit("retention.policy", db.id, `days=${days} minKeep=${minKeep} gfs=${tiers}`);
       return json({saved: true, automaticDeletion: false});

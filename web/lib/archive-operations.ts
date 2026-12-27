@@ -13,6 +13,7 @@ import {RequestError} from "./request-error";
 const exec = promisify(execFile);
 const backupID = /^[A-Za-z0-9_-]{1,100}$/;
 const activeRestores = new Set<string>();
+const gzipHeader = Buffer.from([0x1f, 0x8b, 0x08]);
 
 function source(connection: ManagedConnection) {
   return connection.provider === "neon" ? "postgres" : connection.provider;
@@ -189,7 +190,9 @@ export async function restoreDatabase(connection: ManagedConnection, dir: string
       const path = await recoverArchive(connection, dir, body, signal, true);
       await checkEmpty();
       const from = databaseName(connection) + ".*";
-      await runTool("mongorestore", ["--config", configuration, "--archive=" + path, "--gzip", "--stopOnError", "--nsInclude", from,
+      const {header} = await archiveInfo(path);
+      const compression = header.subarray(0, 3).equals(gzipHeader) ? ["--gzip"] : [];
+      await runTool("mongorestore", ["--config", configuration, "--archive=" + path, ...compression, "--stopOnError", "--nsInclude", from,
         "--nsFrom", from, "--nsTo", targetName + ".*"], env, signal,
         "MongoDB restore failed. The isolated destination may contain partially restored data.");
     } else {
@@ -208,16 +211,19 @@ export async function restoreDatabase(connection: ManagedConnection, dir: string
   }
 }
 
-export async function streamLocalArchive(path: string, dir: string) {
+async function archiveInfo(path: string) {
   const file = await open(path);
   const header = Buffer.alloc(4);
-  let size: number;
   try {
     await file.read(header, 0, header.length, 0);
-    size = (await file.stat()).size;
+    return {header, size: (await file.stat()).size};
   } finally {
     await file.close();
   }
+}
+
+export async function streamLocalArchive(path: string, dir: string) {
+  const {header, size} = await archiveInfo(path);
   const filename = header.equals(Buffer.from([0x50, 0x4b, 0x03, 0x04])) ? "database-with-metadata.zip" :
     path.endsWith(".archive") ? "database.archive" :
     path.endsWith(".db") ? "database.db" :
@@ -225,6 +231,6 @@ export async function streamLocalArchive(path: string, dir: string) {
   const stream = createReadStream(path);
   stream.once("close", () => {void rm(dir, {recursive: true, force: true}).catch(() => {});});
   return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, {headers: {"Content-Type": "application/octet-stream",
-    "Content-Disposition": `attachment; filename="${filename}"`,
+    "Content-Disposition": `attachment; filename="${filename}${header.subarray(0, 3).equals(gzipHeader) ? ".gz" : ""}"`,
     "Content-Length": String(size), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}});
 }

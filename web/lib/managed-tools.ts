@@ -34,7 +34,8 @@ async function usesMariaDBClient(provider: "mysql" | "mariadb", env: NodeJS.Proc
 
 export async function connectionEnv(connection: ConnectionSettings, dir: string, scratch = false): Promise<NodeJS.ProcessEnv> {
   const url = new URL(connection.url);
-  const env = serverToolEnv();
+  const env = {...serverToolEnv(), DBRAFT_COMPRESSION: dbraftEnv("COMPRESSION"),
+    DBRAFT_COMPRESSION_LEVEL: dbraftEnv("COMPRESSION_LEVEL")};
   if (connection.provider === "sqlite") {
     if (googleWorkspaces()) throw new RequestError(400, "SQLite host files are unavailable in personal Google workspaces.");
     return {...env, DBRAFT_SQLITE_PATH: decodeURIComponent(url.pathname)};

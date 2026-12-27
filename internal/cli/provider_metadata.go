@@ -32,6 +32,9 @@ func withProviderMetadata(src backup.Source, mode, provider string) (backup.Sour
 			return nil, fmt.Errorf("MongoDB metadata requires mongosh on PATH: %w", err)
 		}
 		wrapped.DumpName = "database.archive.gz"
+		if raw, ok := src.(mongo.Source); ok && raw.Uncompressed {
+			wrapped.DumpName = "database.archive"
+		}
 		wrapped.Collect = func(ctx context.Context) (plan1.ProviderBundle, error) {
 			return plan1.ExportMongoMetadata(ctx, mongo.Inspector{})
 		}
