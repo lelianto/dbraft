@@ -1,0 +1,62 @@
+name: Publish MCP Registry metadata
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published @dbraft/cli version
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mcp-registry-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'lelianto/dbraft' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Verify and extract metadata from the public npm release
+        working-directory: ${{ runner.temp }}
+        env:
+          PACKAGE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$PACKAGE_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]
+          mkdir dbraft-mcp
+          cd dbraft-mcp
+          npm init -y >/dev/null
+          npm install --ignore-scripts --save-exact "@dbraft/cli@$PACKAGE_VERSION"
+          npm audit signatures
+          manifest=node_modules/@dbraft/cli/server.json
+          jq -e --arg version "$PACKAGE_VERSION" '
+            .name == "io.github.lelianto/dbraft-context" and
+            .version == $version and
+            any(.packages[]; .registryType == "npm" and .identifier == "@dbraft/cli" and .version == $version)
+          ' "$manifest" >/dev/null
+          npm view "@dbraft/cli@$PACKAGE_VERSION" dist.attestations --json |
+            jq -e '.url and .provenance.predicateType' >/dev/null
+          cp "$manifest" server.json
+      - name: Publish the verified metadata with GitHub OIDC
+        working-directory: ${{ runner.temp }}/dbraft-mcp
+        run: |
+          set -euo pipefail
+          archive=mcp-publisher_linux_amd64.tar.gz
+          curl --fail --silent --show-error --location --output "$archive" \
+            "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.45/$archive"
+          echo "bc5788bfe84a5766eaed844a17116c12dc4ea1e90d840fa2fa723f7561d05a83  $archive" | sha256sum --check
+          tar -xzf "$archive" mcp-publisher
+          ./mcp-publisher login github-oidc --registry=https://registry.modelcontextprotocol.io
+          ./mcp-publisher publish server.json
