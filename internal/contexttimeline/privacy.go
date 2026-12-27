@@ -24,7 +24,7 @@ func checkPrivateDir(path string) error {
 		return err
 	}
 	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil || !samePath(path, resolved) || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !originalDirectoryPath(path, resolved) {
 		return errors.New("context data requires a real private directory")
 	}
 	return checkDirectoryAccess(path, info)

@@ -4,7 +4,32 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"syscall"
 )
+
+func originalDirectoryPath(path, resolved string) bool {
+	if samePath(path, resolved) {
+		return true
+	}
+	// EvalSymlinks also expands DOS short names. Accept aliases with no
+	// reparse points in the path, and reject links and junctions.
+	for {
+		info, err := os.Lstat(path)
+		if err != nil || !info.IsDir() {
+			return false
+		}
+		data, ok := info.Sys().(*syscall.Win32FileAttributeData)
+		if !ok || data.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+			return false
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return true
+		}
+		path = parent
+	}
+}
 
 func directoryACL(path, operation string) error {
 	const script = `$ErrorActionPreference = 'Stop'
