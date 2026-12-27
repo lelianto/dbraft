@@ -1,7 +1,7 @@
 "use client";
 
 import {useCallback, useEffect, useRef, useState} from "react";
-import {CalendarDays, Database, LogOut, Menu, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Plus, ScrollText, Sun, X} from "lucide-react";
+import {CalendarDays, Database, GitBranch, LogOut, Menu, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Plus, ScrollText, Sun, X} from "lucide-react";
 import {toast, Toaster} from "sonner";
 import {useScrolled} from "./landing-header";
 import {Management} from "./management";
@@ -10,6 +10,7 @@ import {Recovery} from "./recovery";
 import {Schedules} from "./schedules";
 import {NativeScheduleSettings} from "./native-schedule";
 import {Connections} from "./connections";
+import {ContextTimeline} from "./context-timeline";
 import {PostgresWorkflows} from "./postgres-workflows";
 import {DashboardEmptyState} from "./dashboard-empty-state";
 import {Card} from "./ui/card";
@@ -24,6 +25,7 @@ const views = {
   connections: {label: "Connections", title: "Database connections", description: "See which databases are supported and where each connection backs up."},
   schedules: {label: "Schedules", title: "Backup schedules", description: "Configure a worker schedule or manage SendMQ deliveries."},
   calendar: {label: "Calendar", title: "Backup calendar", description: "Review projected schedules and recorded runs across connections."},
+  context: {label: "Context Timeline", title: "Context Timeline", description: "Browse coding-agent checkpoints and prepare a handoff from saved evidence."},
   recovery: {label: "Recovery", title: "Recovery", description: "Verify encrypted backups and prepare them for offline recovery."},
   backup: {label: "Backup", title: "Database backups", description: "Run encrypted backups with saved connections and track verification."},
   migration: {label: "Migration", title: "PostgreSQL migration", description: "Run a masked migration, review reconciliation, and manage cutover and rollback."},
@@ -35,6 +37,7 @@ const navigation: {label?: string; views: View[]}[] = [
   {views: ["overview", "connections"]},
   {label: "Protect", views: ["backup", "schedules", "calendar", "retention"]},
   {label: "Restore", views: ["recovery", "migration"]},
+  {label: "Agents", views: ["context"]},
 ];
 const themes = [
   {value: "system", label: "System"},
@@ -236,6 +239,7 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
 
   const currentView = views[view];
   const workflow = view === "backup" || view === "migration";
+  const usesDatabasePicker = !workflow && view !== "calendar" && view !== "context";
   const selected = connections.find(item => item.id === database);
   const canRunBackup = view === "overview" && database && selected?.executionReady !== false;
   const nativeScheduling = /^managed-[a-f0-9-]{36}$/.test(database);
@@ -265,6 +269,7 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
               return <a key={name} href={"#" + name} aria-current={view === name ? "page" : undefined} aria-label={label} title={label}
                 onClick={followMenuLink}>
                 {name === "calendar" ? <CalendarDays size={17} aria-hidden="true"/> :
+                  name === "context" ? <GitBranch size={17} aria-hidden="true"/> :
                   <svg width="17" height="17" aria-hidden="true" focusable="false"><use href={"/icons/dashboard.svg#" + name}/></svg>}
                 <span>{label}</span>
               </a>;
@@ -293,7 +298,7 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
           <span className="topbar-current">{currentView.label}</span>
         </div>
         <div className="topbar-actions">
-          {connections.length > 0 && !workflow && view !== "calendar" && <div className="database-picker">
+          {connections.length > 0 && usesDatabasePicker && <div className="database-picker">
             <label htmlFor="database-choice"><Database size={16} aria-hidden="true"/><span>Database</span></label>
             <Picker id="database-choice" value={database} onChange={setDatabase} placeholder="Select a database"
               options={connections.map(item => ({value: item.id, label: item.name + " · " + item.type}))}/>
@@ -318,8 +323,9 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
         </header>
         {view === "connections" && <Connections database={database} onConnect={selectConnection}/>}
         {view === "calendar" && <BackupCalendar connections={connections}/>}
+        {view === "context" && <ContextTimeline/>}
         {workflow && <PostgresWorkflows key={view} kind={view} database={database} onDatabaseChange={setDatabase}/>}
-        {view !== "connections" && view !== "calendar" && !workflow && !database && (inventoryLoaded && connections.length === 0 ?
+        {view !== "connections" && usesDatabasePicker && !database && (inventoryLoaded && connections.length === 0 ?
           <Card><DashboardEmptyState title="Connect your first database"
             description="Test a database connection, choose where to keep encrypted backups, and verify your first recovery point.">
             <a className={primaryButton} href="#connections">Start setup</a>
@@ -329,7 +335,7 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
             "Set up encrypted backup storage for the saved connection, or configure the management token for a host-managed worker."}>
           <a className={primaryButton} href="#connections">Open Connections</a>
         </DashboardEmptyState></Card>}
-        {view !== "connections" && view !== "calendar" && !workflow && database && !setup && <div key={"view-" + database}>
+        {view !== "connections" && usesDatabasePicker && database && !setup && <div key={"view-" + database}>
           {view === "overview" && <Management database={database} view="overview" historyVersion={historyVersion}/>}
           {view === "schedules" && <div className="dashboard-stack">
             {nativeScheduling && <NativeScheduleSettings database={database}/>}

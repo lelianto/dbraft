@@ -8,6 +8,14 @@ DBRaft is an open-source, self-hosted database backup, recovery, and PostgreSQL 
 
 [Features & Code Map](#feature-matrix-code-dashboard-and-proof) · [Dashboard Map](#dashboard-navigation-map) · [Validation & Proof](#validation-and-proof) · [Documentation Index](#documentation-index) · [Roadmap](docs/roadmap.md) · [Discussions](https://github.com/lelianto/dbraft/discussions)
 
+[Context Timeline for local coding agents](#context-timeline-for-local-coding-agents) · [npm distribution plan](docs/npm-cli-plan.md) · [Agent documentation index](web/public/llms.txt)
+
+## Context Timeline for local coding agents
+
+Switch between **Codex and Claude Code** without re-explaining the work. DBRaft saves selected local session evidence alongside Git checkpoints so you can recover decisions, test results, and the next recorded action. Browse saved sessions in **Agents → Context Timeline**, copy a Markdown handoff into a new session, or connect the local read-only MCP server. The timeline works without a database connection.
+
+[Set up Context Timeline](docs/context-quickstart.md) · [See the dashboard preview](web/public/brand/context-timeline.webp)
+
 ---
 
 ## Why DBRaft?

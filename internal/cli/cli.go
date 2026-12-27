@@ -88,6 +88,12 @@ func run() error {
 	if mode == "backup" {
 		return runBackup(os.Args[2:])
 	}
+	if mode == "context" {
+		return runContext(os.Args[2:])
+	}
+	if mode == "mcp" {
+		return runContextMCP(os.Args[2:])
+	}
 	if mode == "check-config" {
 		return runCheckConfig(os.Args[2:])
 	}
@@ -157,6 +163,10 @@ func run() error {
 }
 func Main() {
 	if err := run(); err != nil && !errors.Is(err, flag.ErrHelp) {
+		var childStatus contextRunExit
+		if errors.As(err, &childStatus) {
+			os.Exit(int(childStatus))
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -166,6 +176,11 @@ func Main() {
 var version string
 
 func printVersion() error {
+	_, err := fmt.Fprintf(os.Stdout, "DBRaft %s\n", buildVersion())
+	return err
+}
+
+func buildVersion() string {
 	selected := version
 	if selected == "" {
 		selected = "devel"
@@ -173,8 +188,7 @@ func printVersion() error {
 			selected = info.Main.Version
 		}
 	}
-	_, err := fmt.Fprintf(os.Stdout, "DBRaft %s\n", selected)
-	return err
+	return selected
 }
 
 func progress(format string, args ...any) {

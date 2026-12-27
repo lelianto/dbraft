@@ -1,0 +1,12 @@
+{
+  "name": "@dbraft/cli",
+  "version": "0.0.0",
+  "private": true,
+  "description": "DBRaft database backup, agent context timeline, and read-only MCP server",
+  "license": "MIT",
+  "mcpName": "io.github.lelianto/dbraft-context",
+  "repository": { "type": "git", "url": "git+https://github.com/lelianto/dbraft.git", "directory": "npm/cli" },
+  "engines": { "node": ">=20" },
+  "bin": { "dbraft": "bin/dbraft.mjs" },
+  "files": ["bin/dbraft.mjs", "llms.txt", "server.json"]
+}

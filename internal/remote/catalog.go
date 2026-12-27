@@ -134,6 +134,44 @@ func (c Catalog) Restore(ctx context.Context, id, identity, dest string) (backup
 	return recoverTo(ctx, m, identity, dest)
 }
 
+// RestoreBounded authenticates the archive and bounds ciphertext and decoded data.
+func (c Catalog) RestoreBounded(ctx context.Context, id, identity, dest string, maxBytes int64) (backup.Result, error) {
+	if identity == "" || dest == "" || maxBytes <= 0 {
+		return backup.Result{}, errors.New("identity, output and a positive size limit required")
+	}
+	m, err := c.authenticatedManifest(ctx, id)
+	if err != nil {
+		return backup.Result{}, err
+	}
+	if m.Bytes > maxBytes {
+		return backup.Result{}, errors.New("archive exceeds ciphertext size limit")
+	}
+	return backup.Run(ctx, boundedArchive{recoverySource(m, identity), maxBytes}, dest)
+}
+
+type boundedArchive struct {
+	source backup.Source
+	limit  int64
+}
+
+func (a boundedArchive) Export(ctx context.Context, writer io.Writer) error {
+	return a.source.Export(ctx, &archiveLimit{writer: writer, remaining: a.limit})
+}
+
+type archiveLimit struct {
+	writer    io.Writer
+	remaining int64
+}
+
+func (w *archiveLimit) Write(data []byte) (int, error) {
+	if int64(len(data)) > w.remaining {
+		return 0, errors.New("archive exceeds decoded size limit")
+	}
+	n, err := w.writer.Write(data)
+	w.remaining -= int64(n)
+	return n, err
+}
+
 func (c Catalog) authenticatedManifest(ctx context.Context, id string) (Manifest, error) {
 	if !backupID.MatchString(id) || !remotePattern.MatchString(c.Destination) {
 		return Manifest{}, ErrUnverified

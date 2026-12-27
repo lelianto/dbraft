@@ -1,0 +1,33 @@
+# DBRaft
+
+> DBRaft is an open-source, self-hosted CLI and dashboard for database backup, verified recovery, PostgreSQL migration, and coding-agent context recovery.
+
+DBRaft supports PostgreSQL, including Neon and Supabase, MongoDB, SQLite, MySQL, and MariaDB. Remote backups use `age` encryption before upload and verified manifests. Restore drills should use disposable targets. Keep recovery keys and provider credentials outside backups and Git.
+
+Context Timeline captures selected Codex and Claude Code transcripts, associates them with tasks and Git worktrees, and produces portable handoff briefs. The local MCP server reads checkpoints and evidence within its configured project and optional task or worktree scope. The same native CLI provides database, context, and MCP commands in npm release candidates.
+
+Run `dbraft context run -project PROJECT_ID -task TASK_ID -- go test ./...` to save the command, exit code, and Git worktree fingerprint as a timeline checkpoint. A local handoff compares the run against the original worktree. Dashboard and MCP previews show saved evidence.
+
+## Getting started
+
+- [Project overview](https://github.com/lelianto/dbraft/blob/main/README.md)
+- [Installation and native prerequisites](https://github.com/lelianto/dbraft/blob/main/docs/installation.md)
+- [CLI reference](https://github.com/lelianto/dbraft/blob/main/docs/cli-reference.md)
+- [Encrypted remote backup](https://github.com/lelianto/dbraft/blob/main/docs/remote.md)
+- [Recovery and validation](https://github.com/lelianto/dbraft/blob/main/docs/recovery.md)
+
+## Coding agents and npm
+
+- [Context Timeline, handoff, and MCP quickstart](https://github.com/lelianto/dbraft/blob/main/docs/context-quickstart.md)
+- [Context Timeline overview and dashboard preview](https://dbraft.com/#local-agents)
+- [Context Timeline design](https://github.com/lelianto/dbraft/blob/main/docs/coding-agent-context-timeline.md)
+- [npm staging and release plan](https://github.com/lelianto/dbraft/blob/main/docs/npm-cli-plan.md)
+- [DBRaft discovery index](https://dbraft.com/.well-known/dbraft.json)
+- [A2A documentation agent card](https://dbraft.com/.well-known/agent-card.json)
+- [Local MCP discovery metadata](https://dbraft.com/.well-known/mcp.json)
+
+## Optional
+
+- [Security policy](https://github.com/lelianto/dbraft/blob/main/SECURITY.md)
+- [Release gates](https://github.com/lelianto/dbraft/blob/main/docs/release-gate.md)
+- [Roadmap](https://github.com/lelianto/dbraft/blob/main/docs/roadmap.md)

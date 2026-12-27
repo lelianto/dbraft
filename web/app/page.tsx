@@ -11,7 +11,7 @@ export function generateMetadata(): Metadata {
   if (dbraftEnv("PUBLIC_LANDING") !== "1") return {};
   const origin = dbraftEnv("DASHBOARD_ORIGIN", "DASHBOARD_ORIGIN");
   const title = "DBRaft | Open-source database backup and recovery";
-  const description = "Run database backups on your infrastructure, choose where encrypted archives go, and verify recovery before you need it.";
+  const description = "Self-host encrypted database backups and verify recovery. Save context from local Codex and Claude Code sessions and hand off work between agents.";
   return {
     title,
     description,

@@ -251,7 +251,7 @@ if (process.argv[2] === 'listremotes') process.stdout.write(process.argv.include
         await assertMinTouchTarget(page.getByRole("combobox", {name: "Color theme"}), `${vp.name} theme picker`);
         const nav = page.getByRole("navigation", {name: "Dashboard"});
         const navLinks = nav.getByRole("link");
-        const viewNames = ["Overview", "Connections", "Backup", "Schedules", "Calendar", "Retention", "Recovery", "Migration"];
+        const viewNames = ["Overview", "Connections", "Backup", "Schedules", "Calendar", "Retention", "Recovery", "Migration", "Context Timeline"];
         assert.equal(await navLinks.count(), viewNames.length, `${vp.name}: every view is in the menu`);
         for (const name of viewNames) {
           await assertMinTouchTarget(nav.getByRole("link", {name, exact: true}), `${vp.name} ${name} nav link`);

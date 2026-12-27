@@ -29,6 +29,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y age rclone postgresql postgresql-client sqlite3
       - working-directory: .
         run: go build -o dbraft ./cmd/dbraft
+      - name: Test npm package and scoped MCP over stdio
+        working-directory: .
+        run: node --test npm/cli.test.mjs
       - run: npm ci --no-audit --no-fund
       - run: npm audit --audit-level=high
       - run: npm run build
