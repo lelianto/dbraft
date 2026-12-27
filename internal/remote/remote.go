@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lelianto/dbraft/internal/compression"
 	"io"
 	"os"
 	"os/exec"
@@ -22,6 +23,13 @@ import (
 type encryptedSource struct {
 	source    backup.Source
 	recipient string
+}
+
+func (s encryptedSource) Compression() (compression.Resolved, error) {
+	if r, ok := s.source.(backup.CompressionReporter); ok {
+		return r.Compression()
+	}
+	return compression.Resolved{Algorithm: "none"}, nil
 }
 
 func (s encryptedSource) Export(ctx context.Context, w io.Writer) error {
@@ -69,21 +77,24 @@ func Run(ctx context.Context, src backup.Source, recipient, destination, name st
 
 // RunWithUploadCheck records the upload boundary before the first remote side effect.
 func RunWithUploadCheck(ctx context.Context, src backup.Source, recipient, destination, name string, beforeUpload func() error) (backup.Result, error) {
-	return RunWithOptions(ctx, src, recipient, destination, name, RunOptions{BeforeUpload: beforeUpload})
-}
-
-type RunOptions struct {
-	BeforeUpload func() error
-	// BeforeUploadResult runs before any remote write and receives ciphertext metadata.
-	BeforeUploadResult func(backup.Result) error
-	Compression        *backup.Compression
-}
-
-// RunWithOptions exports and verifies an encrypted backup and signs its metadata.
-func RunWithOptions(ctx context.Context, src backup.Source, recipient, destination, name string, opts RunOptions) (backup.Result, error) {
-	if opts.Compression != nil && !opts.Compression.Valid() {
-		return backup.Result{}, errors.New("invalid backup compression metadata")
+	mode, err := compression.FromEnv()
+	if err != nil {
+		return backup.Result{}, err
 	}
+	var check func(backup.Result) error
+	if beforeUpload != nil {
+		check = func(backup.Result) error { return beforeUpload() }
+	}
+	return runEncrypted(ctx, src, recipient, destination, name, mode.Mode != compression.ModeDefault, check)
+}
+
+// RunWithResultCheck records the staged ciphertext digest before uploading a
+// source whose compression format is defined independently of database settings.
+func RunWithResultCheck(ctx context.Context, src backup.Source, recipient, destination, name string, check func(backup.Result) error) (backup.Result, error) {
+	return runEncrypted(ctx, src, recipient, destination, name, true, check)
+}
+
+func runEncrypted(ctx context.Context, src backup.Source, recipient, destination, name string, recordCompression bool, beforeUpload func(backup.Result) error) (backup.Result, error) {
 	if !recipientPattern.MatchString(recipient) {
 		return backup.Result{}, errors.New("native age public recipient required")
 	}
@@ -110,13 +121,8 @@ func RunWithOptions(ctx context.Context, src backup.Source, recipient, destinati
 	if err != nil {
 		return backup.Result{}, err
 	}
-	if opts.BeforeUpload != nil {
-		if err := opts.BeforeUpload(); err != nil {
-			return backup.Result{}, err
-		}
-	}
-	if opts.BeforeUploadResult != nil {
-		if err := opts.BeforeUploadResult(backup.Result{Path: target, Bytes: result.Bytes, SHA256: result.SHA256}); err != nil {
+	if beforeUpload != nil {
+		if err := beforeUpload(result); err != nil {
 			return backup.Result{}, err
 		}
 	}
@@ -126,7 +132,11 @@ func RunWithOptions(ctx context.Context, src backup.Source, recipient, destinati
 		return backup.Result{}, fmt.Errorf("encrypted upload failed: %w", err)
 	}
 	result.Path = target
-	m := Manifest{Path: target, Bytes: result.Bytes, SHA256: result.SHA256, Compression: opts.Compression}
+	m := Manifest{Path: target, Bytes: result.Bytes, SHA256: result.SHA256}
+	// Default archives keep the historical manifest shape for older recovery hosts.
+	if recordCompression {
+		m.Compression = result.Compression
+	}
 	keys.prepare(&m)
 	workflow.Stage("verify")
 	if err := verifyBytes(ctx, m); err != nil {

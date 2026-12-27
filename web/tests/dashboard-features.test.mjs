@@ -299,7 +299,7 @@ test("real Postgres + real dbraft: manifest keyring rotation, age recipient rota
   assert.equal(v1.status, 200, await v1.clone().text());
   const v1Body = await v1.json();
   assert.equal(v1Body.manifest.Version, 1);
-  assert.deepEqual(v1Body.manifest.Compression, {method: "postgres-custom", level: 1});
+  assert.deepEqual(v1Body.manifest.Compression, {algorithm: "gzip", level: 1, native: true});
 
   const v2 = await request(`/api/recovery?database=${src.id}`, {action: "verify", id: "rot-b2"});
   assert.equal(v2.status, 200, await v2.clone().text());
@@ -405,7 +405,7 @@ test("real SQLite + real dbraft: enroll, local export, encrypted backup, verify,
 
   const ver = await request(`/api/recovery?database=${src.id}`, {action: "verify", id: "sqlite-b1"});
   assert.equal(ver.status, 200, await ver.clone().text());
-  assert.deepEqual((await ver.json()).manifest.Compression, {method: "gzip", level: 9});
+  assert.deepEqual((await ver.json()).manifest.Compression, {algorithm: "gzip", level: 9, outer: true});
 
   // Restore into empty SQLite target and verify real rows via sqlite3
   const res = await request(`/api/connections/operations?database=${src.id}`, {

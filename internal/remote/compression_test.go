@@ -11,14 +11,35 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lelianto/dbraft/internal/backup"
+	"github.com/lelianto/dbraft/internal/compression"
 )
 
-type compressionFixture string
+type compressionFixture struct {
+	text string
+	raw  bool
+}
+
+func (s compressionFixture) Compression() (compression.Resolved, error) {
+	return compression.ForEngine("files")
+}
 
 func (s compressionFixture) Export(_ context.Context, out io.Writer) error {
-	_, err := io.WriteString(out, string(s))
-	return err
+	if s.raw {
+		_, err := io.WriteString(out, s.text)
+		return err
+	}
+	profile, err := s.Compression()
+	if err != nil {
+		return err
+	}
+	wrapped, err := compression.Wrap(out, profile)
+	if err != nil {
+		return err
+	}
+	if _, err := io.WriteString(wrapped, s.text); err != nil {
+		return err
+	}
+	return wrapped.Close()
 }
 
 func TestCompressionEncryptedReadBackAndRestore(t *testing.T) {
@@ -46,29 +67,25 @@ func TestCompressionEncryptedReadBackAndRestore(t *testing.T) {
 	t.Setenv("RCLONE_CONFIG_FIXTURE_TYPE", "local")
 	t.Setenv("RCLONE_CONFIG", filepath.Join(dir, "rclone.conf"))
 	catalog := Catalog{Destination: "fixture:" + dir}
-	plain := compressionFixture(strings.Repeat("synthetic table row\n", 8192))
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
+	plain := compressionFixture{text: strings.Repeat("synthetic table row\n", 8192)}
 	var uncompressedBytes int64
-	for _, tc := range []struct {
-		id      string
-		profile backup.Compression
-	}{
-		{"none", backup.Compression{Method: "none"}},
-		{"level-one", backup.Compression{Method: "gzip", Level: 1}},
-		{"level-six", backup.Compression{Method: "gzip", Level: 6}},
-		{"level-nine", backup.Compression{Method: "gzip", Level: 9}},
+	for _, tc := range []struct{ id, mode, level string }{
+		{"default", "default", ""},
+		{"none", "none", ""},
+		{"level-one", "gzip", "1"},
+		{"level-six", "gzip", "6"},
+		{"level-nine", "gzip", "9"},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
-			var source backup.Source = plain
-			if tc.profile.Method == "gzip" {
-				source = backup.GzipSource{Source: source, Level: tc.profile.Level}
-			}
-			result, err := RunWithOptions(ctx, source, recipient, catalog.Destination, tc.id+".age", RunOptions{Compression: &tc.profile})
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			t.Setenv("DBRAFT_COMPRESSION", tc.mode)
+			t.Setenv("DBRAFT_COMPRESSION_LEVEL", tc.level)
+			result, err := Run(ctx, plain, recipient, catalog.Destination, tc.id+".age")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.profile.Method == "none" {
+			if tc.mode != "gzip" {
 				uncompressedBytes = result.Bytes
 			} else if result.Bytes >= uncompressedBytes {
 				t.Fatalf("repetitive data did not compress: %d >= %d", result.Bytes, uncompressedBytes)
@@ -79,26 +96,41 @@ func TestCompressionEncryptedReadBackAndRestore(t *testing.T) {
 				t.Fatalf("object was not encrypted: %v", err)
 			}
 			m, err := catalog.Verify(ctx, tc.id)
-			if err != nil || m.Compression == nil || *m.Compression != tc.profile || m.SHA256 != result.SHA256 {
-				t.Fatalf("incorrect verified manifest: %+v %v", m, err)
+			if err != nil || m.SHA256 != result.SHA256 {
+				t.Fatalf("incorrect verified manifest: %+v, %v", m, err)
 			}
-			m.Compression = nil
-			if err := Verify(ctx, m); err == nil {
-				t.Fatal("unsigned compression change accepted")
+			if tc.mode == "default" {
+				if m.Compression != nil {
+					t.Fatal("default backups wrote compression metadata that older recovery hosts reject")
+				}
+			} else {
+				expected, err := plain.Compression()
+				if err != nil || m.Compression == nil || m.Compression.Algorithm != expected.Algorithm ||
+					m.Compression.Native != expected.Native || m.Compression.Outer != expected.Outer ||
+					(expected.Level != nil && (m.Compression.Level == nil || *m.Compression.Level != *expected.Level)) {
+					t.Fatalf("incorrect compression metadata: %+v, %v", m.Compression, err)
+				}
+				m.Compression = nil
+				if err := Verify(ctx, m); err == nil {
+					t.Fatal("unsigned compression change accepted")
+				}
 			}
 			out := filepath.Join(dir, "out-"+tc.id)
 			if _, err := catalog.Restore(ctx, tc.id, identity, out); err != nil {
 				t.Fatal(err)
 			}
 			got, err := os.ReadFile(out)
-			if err != nil || string(got) != string(plain) {
+			if err != nil || string(got) != plain.text {
 				t.Fatalf("restore mismatch: %d bytes, %v", len(got), err)
 			}
 		})
 	}
 	t.Run("failed GZIP publishes no recovered output", func(t *testing.T) {
-		profile := backup.Compression{Method: "gzip", Level: 6}
-		if _, err := RunWithOptions(ctx, compressionFixture("invalid gzip"), recipient, catalog.Destination, "invalid.age", RunOptions{Compression: &profile}); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		t.Setenv("DBRAFT_COMPRESSION", "gzip")
+		t.Setenv("DBRAFT_COMPRESSION_LEVEL", "6")
+		if _, err := Run(ctx, compressionFixture{text: "invalid gzip", raw: true}, recipient, catalog.Destination, "invalid.age"); err != nil {
 			t.Fatal(err)
 		}
 		out := filepath.Join(dir, "invalid-out")

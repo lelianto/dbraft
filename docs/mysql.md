@@ -42,7 +42,7 @@ For a MariaDB worker use `DBRAFT_SOURCE=mariadb`; otherwise use `DBRAFT_SOURCE=m
 
 The database user needs permission to read the schema and data and to see views, triggers, routines, and events. Managed services may restrict routines, events, or `mysqldump` options. Check the provider restrictions before scheduling backups.
 
-MySQL and MariaDB produce plain SQL by default and with `-compression none`. Use `-compression gzip` for a GZIP envelope, optionally specifying a level from 1 through 9. Use a `.sql.gz` path for a compressed local export. `restore-archive` removes this envelope when recovering an encrypted backup. [Backup compression](configuration.md#backup-compression)
+MySQL and MariaDB produce plain SQL by default and with `-compression none`. Use `-compression gzip` for a GZIP envelope, optionally specifying a level from 1 through 9. Use a `.sql.gz` path for a compressed local export. `restore-archive` removes this envelope when recovering an encrypted backup. [Backup compression](configuration.md#compression)
 
 ## Restore
 

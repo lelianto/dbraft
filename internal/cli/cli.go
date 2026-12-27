@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/lelianto/dbraft/internal/backup"
+	"github.com/lelianto/dbraft/internal/compression"
 	"github.com/lelianto/dbraft/internal/config"
 	"github.com/lelianto/dbraft/internal/mongo"
 	"github.com/lelianto/dbraft/internal/mysql"
@@ -30,7 +31,23 @@ import (
 
 type input struct{ path string }
 
-func (s input) Export(ctx context.Context, w io.Writer) error {
+func (s input) Compression() (compression.Resolved, error) { return compression.ForEngine("files") }
+
+func (s input) Export(ctx context.Context, w io.Writer) (err error) {
+	resolved, err := compression.ForEngine("files")
+	if err != nil {
+		return err
+	}
+	wrapped, err := compression.Wrap(w, resolved)
+	if err != nil {
+		return err
+	}
+	w = wrapped
+	defer func() {
+		if cerr := wrapped.Close(); err == nil {
+			err = cerr
+		}
+	}()
 	f, err := os.Open(s.path)
 	if err != nil {
 		return err
@@ -117,8 +134,11 @@ func run() error {
 	in := fs.String("input", "", "existing local export")
 	out := fs.String("output", "", "new local backup file")
 	dumpOptions := registerDumpFlags(fs, isPostgresSource(mode))
-	compression := registerCompressionFlags(fs)
+	comp := registerCompressionFlags(fs)
 	if err := fs.Parse(os.Args[2:]); err != nil {
+		return err
+	}
+	if err := comp.apply(); err != nil {
 		return err
 	}
 	if *out == "" || fs.NArg() != 0 || (mode == "import" && *in == "") || (mode != "import" && *in != "") {
@@ -132,11 +152,6 @@ func run() error {
 			return err
 		}
 	}
-	profile, err := parseCompression(compression.mode, compression.level)
-	if err != nil {
-		return err
-	}
-	src, _ = compressSource(src, profile)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	progress("Writing local %s backup to %q.\n", mode, *out)
@@ -196,8 +211,11 @@ func runRemote(mode string) error {
 	name := fs.String("name", "", "unique encrypted backup name ending in .age")
 	metadata := fs.String("metadata", "", "include provider inventory in an encrypted ZIP: supabase, neon, or mongodb")
 	dumpOptions := registerDumpFlags(fs, isPostgresSource(mode))
-	compression := registerCompressionFlags(fs)
+	comp := registerCompressionFlags(fs)
 	if err := fs.Parse(os.Args[2:]); err != nil {
+		return err
+	}
+	if err := comp.apply(); err != nil {
 		return err
 	}
 	if *name == "" || fs.NArg() != 0 {
@@ -207,11 +225,6 @@ func runRemote(mode string) error {
 	if err != nil {
 		return err
 	}
-	profile, err := parseCompression(compression.mode, compression.level)
-	if err != nil {
-		return err
-	}
-	src, manifestCompression := compressSource(src, profile)
 	src, err = withProviderMetadata(src, mode, *metadata)
 	if err != nil {
 		return err
@@ -219,7 +232,7 @@ func runRemote(mode string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	progress("Exporting and encrypting %s.\n", mode)
-	result, err := remote.RunWithOptions(ctx, src, config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), *name, remote.RunOptions{Compression: manifestCompression})
+	result, err := remote.Run(ctx, src, config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), *name)
 	if err != nil {
 		return err
 	}
@@ -288,11 +301,6 @@ func serve() error {
 	if !validSource(source) {
 		return fmt.Errorf("DBRAFT_SOURCE must be postgres, supabase, mongo, sqlite, mysql, or mariadb")
 	}
-	profile, err := parseCompression(config.Env("COMPRESSION"), config.Env("COMPRESSION_LEVEL"))
-	if err != nil {
-		return err
-	}
-	src, manifestCompression := compressSource(databaseSource(source), profile)
 	schedule, err := workerSchedule()
 	if err != nil {
 		return err
@@ -322,8 +330,7 @@ func serve() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	w, err := worker.NewWithContext(ctx, config.Env("WORKER_TOKEN"), stateDir, func(ctx context.Context, id string, beforeUpload func() error) error {
-		_, e := remote.RunWithOptions(ctx, src, config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), id+".age",
-			remote.RunOptions{BeforeUpload: beforeUpload, Compression: manifestCompression})
+		_, e := remote.RunWithUploadCheck(ctx, databaseSource(config.Env("SOURCE")), config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), id+".age", beforeUpload)
 		return e
 	})
 	if err != nil {

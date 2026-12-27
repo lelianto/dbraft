@@ -8,6 +8,7 @@ import (
 	"io"
 
 	"github.com/lelianto/dbraft/internal/backup"
+	"github.com/lelianto/dbraft/internal/compression"
 )
 
 // MetadataSource streams a ZIP containing a native dump and provider inventory.
@@ -16,6 +17,14 @@ type MetadataSource struct {
 	Source   backup.Source
 	DumpName string
 	Collect  func(context.Context) (ProviderBundle, error)
+}
+
+// Compression reports the format of the database dump inside the ZIP.
+func (s MetadataSource) Compression() (compression.Resolved, error) {
+	if r, ok := s.Source.(backup.CompressionReporter); ok {
+		return r.Compression()
+	}
+	return compression.Resolved{Algorithm: "none"}, nil
 }
 
 func (s MetadataSource) Export(ctx context.Context, w io.Writer) error {

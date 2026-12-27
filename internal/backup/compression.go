@@ -5,30 +5,18 @@ import (
 	"context"
 	"errors"
 	"io"
+
+	"github.com/lelianto/dbraft/internal/compression"
 )
-
-// Compression describes the applied option in a signed backup manifest. The
-// PostgreSQL and MongoDB formats retain compression in their native archives.
-type Compression struct {
-	Method string `json:"method"`
-	Level  int    `json:"level,omitempty"`
-}
-
-func (c Compression) Valid() bool {
-	switch c.Method {
-	case "none":
-		return c.Level == 0
-	case "gzip", "postgres-custom", "mongo-gzip":
-		return c.Level >= 1 && c.Level <= 9
-	default:
-		return false
-	}
-}
 
 // GzipSource streams an export through GZIP without writing a plaintext copy.
 type GzipSource struct {
 	Source Source
 	Level  int
+}
+
+func (s GzipSource) Compression() (compression.Resolved, error) {
+	return compression.Resolved{Algorithm: "gzip", Level: &s.Level, Outer: true}, nil
 }
 
 func (s GzipSource) Export(ctx context.Context, out io.Writer) error {

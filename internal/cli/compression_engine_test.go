@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lelianto/dbraft/internal/backup"
-	"github.com/lelianto/dbraft/internal/mongo"
 	"github.com/lelianto/dbraft/internal/remote"
 )
 
@@ -60,25 +58,28 @@ printf '\155\342\231\201mongo fixture\n'
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	for _, engine := range []struct{ name, plain, compression string }{
-		{"mysql", "CREATE TABLE mysql_fixture (id INT);\n", "gzip"},
-		{"mariadb", "CREATE TABLE mariadb_fixture (id INT);\n", "gzip"},
-		{"mongo", mongo.ArchiveMagic + "mongo fixture\n", "mongo-gzip"},
+	for _, engine := range []struct{ name, plain string }{
+		{"mysql", "CREATE TABLE mysql_fixture (id INT);\n"},
+		{"mariadb", "CREATE TABLE mariadb_fixture (id INT);\n"},
+		{"mongo", "\x6d\xe2\x99\x81mongo fixture\n"},
 	} {
 		t.Run(engine.name, func(t *testing.T) {
-			raw, _ := compressSource(databaseSource(engine.name), backup.Compression{Method: "none"})
+			t.Setenv("DBRAFT_COMPRESSION", "none")
+			t.Setenv("DBRAFT_COMPRESSION_LEVEL", "")
+			raw := databaseSource(engine.name)
 			var fixture bytes.Buffer
 			if err := raw.Export(ctx, &fixture); err != nil || fixture.String() != engine.plain {
 				t.Fatalf("option none changed native bytes: %q, %v", fixture.String(), err)
 			}
-			src, metadata := compressSource(databaseSource(engine.name), backup.Compression{Method: "gzip", Level: 6})
-			r, err := remote.RunWithOptions(ctx, src, strings.TrimSpace(string(pub)), catalog.Destination, engine.name+".age",
-				remote.RunOptions{Compression: metadata})
+			t.Setenv("DBRAFT_COMPRESSION", "gzip")
+			t.Setenv("DBRAFT_COMPRESSION_LEVEL", "6")
+			r, err := remote.Run(ctx, databaseSource(engine.name), strings.TrimSpace(string(pub)), catalog.Destination, engine.name+".age")
 			if err != nil {
 				t.Fatal(err)
 			}
 			m, err := catalog.Verify(ctx, engine.name)
-			if err != nil || m.Compression == nil || m.Compression.Method != engine.compression || m.Compression.Level != 6 || m.SHA256 != r.SHA256 {
+			if err != nil || m.Compression == nil || m.Compression.Algorithm != "gzip" || m.Compression.Level == nil || *m.Compression.Level != 6 ||
+				!m.Compression.Outer || m.Compression.Native != (engine.name == "mongo") || m.SHA256 != r.SHA256 {
 				t.Fatalf("invalid verified manifest: %+v, %v", m, err)
 			}
 

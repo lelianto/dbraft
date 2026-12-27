@@ -124,7 +124,9 @@ worker_archive="$live_worker_restored_archive"
 grep -F 'dbraft_live_records' "$worker_archive" >/dev/null \
   || live_die "worker archive is not a MySQL logical dump"
 
-for archive in "$live_restored_archive" "$worker_archive"; do
+live_gzip_roundtrip "$source_name" "gzip.sql"
+
+for archive in "$live_restored_archive" "$worker_archive" "$live_gzip_archive"; do
   if [[ -n "$mysql_target_used" ]]; then
     mysql_target <"$script_dir/mysql-cleanup.sql" >/dev/null 2>&1 \
       || live_die "cannot clear the MySQL target before the next restore"

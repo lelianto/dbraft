@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/lelianto/dbraft/internal/backup"
-	"github.com/lelianto/dbraft/internal/mongo"
 	"github.com/lelianto/dbraft/internal/postgres"
 )
 
@@ -74,21 +73,13 @@ func runRestore(args []string) error {
 }
 
 func postgresDump(file *os.File) (io.ReadCloser, error) {
-	return nativeDump(file, []string{"database.dump"}, []string{"PGDMP"})
+	return nativeDump(file, []string{"database.dump"}, "PGDMP")
 }
 
-func nativeDump(file *os.File, names, magics []string) (io.ReadCloser, error) {
+func nativeDump(file *os.File, names []string, magics ...string) (io.ReadCloser, error) {
 	const invalid = "archive does not contain the expected native database dump"
-	matches := func(reader *bufio.Reader) bool {
-		for _, magic := range magics {
-			if prefix, err := reader.Peek(len(magic)); err == nil && string(prefix) == magic {
-				return true
-			}
-		}
-		return false
-	}
 	raw := bufio.NewReader(file)
-	if matches(raw) {
+	if hasMagic(raw, magics) {
 		return io.NopCloser(raw), nil
 	}
 	info, err := file.Stat()
@@ -116,7 +107,7 @@ func nativeDump(file *os.File, names, magics []string) (io.ReadCloser, error) {
 		return nil, err
 	}
 	reader := bufio.NewReader(entry)
-	if !matches(reader) {
+	if !hasMagic(reader, magics) {
 		_ = entry.Close()
 		return nil, errors.New(invalid)
 	}
@@ -124,6 +115,15 @@ func nativeDump(file *os.File, names, magics []string) (io.ReadCloser, error) {
 		io.Reader
 		io.Closer
 	}{reader, entry}, nil
+}
+
+func hasMagic(r *bufio.Reader, magics []string) bool {
+	for _, magic := range magics {
+		if prefix, err := r.Peek(len(magic)); err == nil && string(prefix) == magic {
+			return true
+		}
+	}
+	return false
 }
 
 type nativeArchive struct {
@@ -137,7 +137,7 @@ func (s nativeArchive) Export(ctx context.Context, out io.Writer) error {
 		return err
 	}
 	defer f.Close()
-	dump, err := nativeDump(f, s.names, s.magics)
+	dump, err := nativeDump(f, s.names, s.magics...)
 	if err != nil {
 		return err
 	}
@@ -166,8 +166,8 @@ func recoverNativeArchive(ctx context.Context, id, manifest, identity, output, e
 	defer os.RemoveAll(dir)
 	archive := nativeArchive{path: filepath.Join(dir, "archive"), names: []string{"database.dump"}, magics: []string{"PGDMP"}}
 	if engine == "mongo" {
-		archive.names = []string{"database.archive.gz", "database.archive"}
-		archive.magics = []string{mongo.GzipMagic, mongo.ArchiveMagic}
+		// A gzip stream, or the mongodump archive magic number when compression is off.
+		archive.names, archive.magics = []string{"database.archive.gz", "database.archive"}, []string{"\x1f\x8b\x08", "\x6d\xe2\x99\x81"}
 	}
 	if _, err := recoverArchive(ctx, id, manifest, identity, archive.path); err != nil {
 		return backup.Result{}, err

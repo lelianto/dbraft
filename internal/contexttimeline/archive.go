@@ -97,14 +97,11 @@ func upload(ctx context.Context, dir, destination, logical, recipient string, va
 	if err != nil || len(data) > maxObject {
 		return attempt, false, 0, 0, errors.New("invalid or excessive context archive")
 	}
-	compression := &backup.Compression{Method: "gzip", Level: 6}
-	result, err := remote.RunWithOptions(ctx, backup.GzipSource{Source: jsonSource(data), Level: compression.Level}, recipient, destination, id+".age", remote.RunOptions{
-		Compression: compression,
-		BeforeUploadResult: func(r backup.Result) error {
+	result, err := remote.RunWithResultCheck(ctx, backup.GzipSource{Source: jsonSource(data), Level: 6}, recipient, destination, id+".age",
+		func(r backup.Result) error {
 			attempt = archiveAttempt{ID: id, Hash: r.SHA256}
 			return publish(ctx, filepath.Join(dir, key+"-"+id+".attempt.json"), attempt)
-		},
-	})
+		})
 	if err != nil {
 		return attempt, false, 0, 0, err
 	}

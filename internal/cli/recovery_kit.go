@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lelianto/dbraft/internal/backup"
+	"github.com/lelianto/dbraft/internal/compression"
 	"github.com/lelianto/dbraft/internal/config"
 	"github.com/lelianto/dbraft/internal/remote"
 )
@@ -33,18 +33,18 @@ var (
 var windowsRecoveryHelper []byte
 
 type recoveryKitMetadata struct {
-	BackupID            string              `json:"backupId"`
-	Engine              string              `json:"engine"`
-	ArchivePath         string              `json:"archivePath"`
-	SHA256              string              `json:"sha256"`
-	Bytes               int64               `json:"bytes"`
-	ManifestVersion     int                 `json:"manifestVersion"`
-	KeyID               string              `json:"keyId,omitempty"`
-	Compression         *backup.Compression `json:"compression,omitempty"`
-	VerifiedAt          string              `json:"verifiedAt,omitempty"`
-	GeneratedAt         string              `json:"generatedAt"`
-	DBRaftVersion       string              `json:"dbraftVersion"`
-	PrivateKeysIncluded bool                `json:"privateKeysIncluded"`
+	BackupID            string                `json:"backupId"`
+	Engine              string                `json:"engine"`
+	ArchivePath         string                `json:"archivePath"`
+	SHA256              string                `json:"sha256"`
+	Bytes               int64                 `json:"bytes"`
+	ManifestVersion     int                   `json:"manifestVersion"`
+	KeyID               string                `json:"keyId,omitempty"`
+	Compression         *compression.Resolved `json:"compression,omitempty"`
+	VerifiedAt          string                `json:"verifiedAt,omitempty"`
+	GeneratedAt         string                `json:"generatedAt"`
+	DBRaftVersion       string                `json:"dbraftVersion"`
+	PrivateKeysIncluded bool                  `json:"privateKeysIncluded"`
 }
 
 func runRecoveryKit(args []string) error {
@@ -84,8 +84,7 @@ func runRecoveryKit(args []string) error {
 	}
 	if manifest.Path == "" || !strings.HasSuffix(manifest.Path, ".age") || manifest.Bytes <= 0 ||
 		!kitSHA256Pattern.MatchString(manifest.SHA256) || strings.TrimSpace(manifest.Signature) == "" ||
-		(manifest.Version != 1 && manifest.Version != 2) ||
-		(manifest.Compression != nil && !manifest.Compression.Valid()) {
+		(manifest.Version != 1 && manifest.Version != 2) {
 		return errors.New("manifest is missing required verified fields")
 	}
 
@@ -134,7 +133,7 @@ func runRecoveryKit(args []string) error {
 	}
 	prettyManifest = append(prettyManifest, '\n')
 
-	readmeBytes := []byte(renderRecoveryKitReadme(meta))
+	readmeBytes := []byte(renderRecoveryKitReadme(meta, manifest.Compression))
 
 	type kitEntry struct {
 		name string
@@ -206,7 +205,7 @@ func normalizeKitEngine(raw string) (string, error) {
 	}
 }
 
-func renderRecoveryKitReadme(meta recoveryKitMetadata) string {
+func renderRecoveryKitReadme(meta recoveryKitMetadata, comp *compression.Resolved) string {
 	var restoreStep string
 	recovered := "recovered.archive"
 	switch meta.Engine {
@@ -215,7 +214,8 @@ func renderRecoveryKitReadme(meta recoveryKitMetadata) string {
 		restoreStep = "pg_restore --exit-on-error --single-transaction --no-owner --no-privileges -d \"$TARGET_DATABASE_URL\" recovered.dump"
 	case "mongo":
 		restoreStep = "mongorestore --uri=\"$TARGET_MONGO_URI\" --archive=recovered.archive"
-		if meta.Compression == nil || meta.Compression.Method == "mongo-gzip" {
+		// Backups without a compression record predate the setting and use gzip.
+		if comp == nil || comp.Algorithm == "gzip" {
 			restoreStep += " --gzip"
 		}
 	case "mysql":
@@ -229,13 +229,10 @@ func renderRecoveryKitReadme(meta recoveryKitMetadata) string {
 		restoreStep = "sqlite3 recovered.sqlite 'PRAGMA integrity_check;' && cp recovered.sqlite /path/to/target.sqlite"
 	}
 
-	decryptOutput := recovered
-	if meta.Compression != nil && meta.Compression.Method == "gzip" {
-		decryptOutput += ".gz"
-	}
-	decryptStep := fmt.Sprintf("age --decrypt --identity /path/to/age-identity.txt --output %s %q", decryptOutput, meta.BackupID+".age")
-	if decryptOutput != recovered {
-		decryptStep += " && gzip -d -- " + decryptOutput
+	// restore-archive removes an outer gzip stream itself. age alone does not.
+	decrypt := fmt.Sprintf("age --decrypt --identity /path/to/age-identity.txt --output %s \"%s.age\"", recovered, meta.BackupID)
+	if compression.NeedsUnwrap(comp) {
+		decrypt = fmt.Sprintf("set -o pipefail\nage --decrypt --identity /path/to/age-identity.txt \"%s.age\" | gzip -dc > %s", meta.BackupID, recovered)
 	}
 
 	return fmt.Sprintf(`# DBRaft Offline Recovery Kit
@@ -286,7 +283,6 @@ Always restore into a fresh, empty target database first and verify rows before 
 `+"```sh"+`
 %s
 `+"```"+`
-
 On Windows, use the included PowerShell helper. Verify its SHA-256 and the exact
 manifest SHA-256 using digests retained separately on a trusted host. See the
 [Windows offline recovery guide](https://github.com/lelianto/dbraft/blob/main/docs/recovery.md#windows-offline-recovery).
@@ -294,6 +290,6 @@ manifest SHA-256 using digests retained separately on a trusted host. See the
 		meta.BackupID, meta.Engine, meta.ArchivePath, meta.SHA256, meta.Bytes,
 		meta.ManifestVersion, meta.GeneratedAt, meta.DBRaftVersion,
 		meta.SHA256, meta.ArchivePath, meta.BackupID, meta.SHA256, meta.BackupID,
-		recovered, decryptStep, restoreStep,
+		recovered, decrypt, restoreStep,
 	)
 }

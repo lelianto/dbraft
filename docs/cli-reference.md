@@ -32,8 +32,6 @@ Run `dbraft --help` for the available commands or `dbraft --version` to identify
 
 `backup -source` accepts `postgres`, `supabase`, `mongo`, `sqlite`, `mysql`, or `mariadb`. The default timeout is 30 minutes. Durations use Go syntax, such as `2h`. See [configuration](configuration.md) for the prerequisites.
 
-Use `-compression default|none|gzip` and, for GZIP only, `-compression-level 1` through `9` on local exports, `import`, `backup`, and `remote-*`. Set `DBRAFT_COMPRESSION` and `DBRAFT_COMPRESSION_LEVEL` for a worker. [Engine defaults and recovery behavior](configuration.md#backup-compression)
-
 ### PostgreSQL dump scope
 
 The local `postgres` and `supabase` commands, their named remote variants, and `backup -source postgres|supabase` accept the same options.
@@ -64,8 +62,10 @@ Use `-metadata` with `backup` or a named `remote-*` command to package the nativ
 
 The inventory is collected separately from the database snapshot. Match the hosted project ID to the database being backed up. The Supabase inventory covers descriptors. Auth users, Storage object contents, Edge Function source, webhook and cron settings, and provider secrets require separate procedures. MongoDB roles and Atlas cluster settings are outside this inventory.
 
-For these backups, pass a new `.zip` path to `restore-archive -output` and extract the ZIP to a private directory. Restore `database.dump` with `pg_restore`, `database.archive.gz` with `mongorestore --gzip`, or an uncompressed `database.archive` with `mongorestore`. The provider JSON is an inventory for recovery planning. Native restore does not apply it.
+For these backups, pass a new `.zip` path to `restore-archive -output`, extract the ZIP to a private directory, and restore `database.dump` with `pg_restore`, `database.archive.gz` with `mongorestore --gzip`, or an uncompressed `database.archive` with `mongorestore`. The provider JSON is an inventory for recovery planning. Native restore does not apply it.
 
 `check-config` accepts the same source names and defaults to a 10-second deadline. It checks for the dump tool (`pg_dump`, `mongodump`, `sqlite3`, or `mysqldump`/`mariadb-dump`), age, and rclone on `PATH`, reads the manifest key, tests the age recipient with empty input, and checks that rclone lists the configured remote. Database connectivity, remote access and write permissions, and archive recovery require a backup and restore drill.
 
 Commands that write or recover an archive return JSON on stdout. `Path`, `Bytes`, and `SHA256` describe the output. The automatic-name `backup` command also returns `Manifest` and `ID`. Pass that `ID` back to `restore-archive` or use an existing archive's basename without `.age`. Remote backup digests describe ciphertext. `verify` exits successfully without writing a result on stdout. Errors and interactive progress go to stderr. DBRaft uses plain text without color codes.
+
+Local engine commands, `backup`, `remote-<engine>`, and `check-config` accept `-compression default|none|gzip` and `-compression-level 1..9` (a level implies `gzip`). Defaults preserve each engine's historical archive format; see [Configuration](configuration.md#compression) for per-engine behavior and restore compatibility.

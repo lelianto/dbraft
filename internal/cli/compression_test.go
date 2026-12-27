@@ -1,106 +1,102 @@
 package cli
 
 import (
-	"bytes"
-	"compress/gzip"
-	"context"
+	"flag"
 	"io"
-	"slices"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/lelianto/dbraft/internal/backup"
-	"github.com/lelianto/dbraft/internal/mongo"
-	"github.com/lelianto/dbraft/internal/postgres"
+	"github.com/lelianto/dbraft/internal/compression"
 )
 
-type exportText string
-
-func (s exportText) Export(_ context.Context, out io.Writer) error {
-	_, err := io.WriteString(out, string(s))
-	return err
-}
-
-func TestBackupCompressionOptions(t *testing.T) {
-	for _, tc := range []struct {
-		mode, level string
-		want        backup.Compression
+func TestCompressionFlagsOverrideEnvironment(t *testing.T) {
+	for _, test := range []struct {
+		name, envMode, envLevel string
+		args                    []string
+		mode                    compression.Mode
+		level                   int
+		fail                    bool
 	}{
-		{"", "", backup.Compression{}},
-		{"default", "", backup.Compression{}},
-		{"none", "", backup.Compression{Method: "none"}},
-		{"gzip", "", backup.Compression{Method: "gzip", Level: 6}},
-		{"gzip", "1", backup.Compression{Method: "gzip", Level: 1}},
-		{"gzip", "9", backup.Compression{Method: "gzip", Level: 9}},
+		{name: "none over level", envLevel: "9", args: []string{"-compression", "none"}, mode: compression.ModeNone},
+		{name: "level over none", envMode: "none", args: []string{"-compression-level", "3"}, mode: compression.ModeGzip, level: 3},
+		{name: "environment", envMode: "gzip", envLevel: "2", mode: compression.ModeGzip, level: 2},
+		{name: "conflicting flags", args: []string{"-compression", "none", "-compression-level", "3"}, fail: true},
+		{name: "invalid environment", envMode: "zip", fail: true},
 	} {
-		if got, err := parseCompression(tc.mode, tc.level); err != nil || got != tc.want {
-			t.Errorf("%q %q: got %+v, %v; want %+v", tc.mode, tc.level, got, err, tc.want)
-		}
-	}
-	for _, pair := range [][2]string{{"brotli", ""}, {"", "2"}, {"default", "2"}, {"none", "2"}, {"gzip", "0"}, {"gzip", "10"}, {"gzip", "-1"}, {"gzip", " 1"}} {
-		if _, err := parseCompression(pair[0], pair[1]); err == nil {
-			t.Errorf("accepted invalid compression %q %q", pair[0], pair[1])
-		}
-	}
-}
-
-func TestBackupCompressionPreservesNativeLayouts(t *testing.T) {
-	pg := postgres.Source{Supabase: true, DumpOptions: postgres.DumpOptions{Schemas: []string{"public"}}}
-	got, metadata := compressSource(pg, backup.Compression{})
-	if got.(postgres.Source).DumpOptions.CompressionLevel != nil || metadata != nil {
-		t.Fatalf("default changed: %+v, %+v", got, metadata)
-	}
-	for _, mode := range []backup.Compression{{Method: "none"}, {Method: "gzip", Level: 9}} {
-		src, metadata := compressSource(pg, mode)
-		args, err := postgres.BuildDumpArgs(src.(postgres.Source).DumpOptions)
-		want := "0"
-		method := "none"
-		if mode.Method == "gzip" {
-			want = "9"
-			method = "postgres-custom"
-		}
-		if err != nil || !slices.Contains(args, "--compress="+want) || !slices.Contains(args, "--format=custom") ||
-			metadata.Method != method || !src.(postgres.Source).Supabase || !slices.Contains(args, `--schema="public"`) {
-			t.Fatalf("unexpected pg_dump settings for %+v: %v, %+v, %v", mode, args, metadata, err)
-		}
-	}
-	defaultMongo, metadata := compressSource(mongo.Source{}, backup.Compression{})
-	if defaultMongo.(mongo.Source).Uncompressed || metadata != nil {
-		t.Fatal("default MongoDB compression changed")
-	}
-	rawMongo, metadata := compressSource(mongo.Source{}, backup.Compression{Method: "none"})
-	if !rawMongo.(mongo.Source).Uncompressed || metadata.Method != "none" {
-		t.Fatal("explicit none did not disable MongoDB compression")
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv(compression.EnvMode, test.envMode)
+			t.Setenv(compression.EnvLevel, test.envLevel)
+			fs := flag.NewFlagSet("test", flag.ContinueOnError)
+			fs.SetOutput(io.Discard)
+			comp := registerCompressionFlags(fs)
+			if err := fs.Parse(test.args); err != nil {
+				t.Fatal(err)
+			}
+			if err := comp.apply(); (err != nil) != test.fail {
+				t.Fatalf("apply: %v", err)
+			}
+			if test.fail {
+				return
+			}
+			cfg, err := compression.FromEnv()
+			if err != nil || cfg.Mode != test.mode || cfg.Level != test.level {
+				t.Fatalf("got %+v, %v", cfg, err)
+			}
+		})
 	}
 }
 
-func TestBackupCompressionGzipRoundTripAndEmptySource(t *testing.T) {
-	ctx := context.Background()
-	payload := strings.Repeat("row content\n", 200)
-	source, compression := compressSource(exportText(payload), backup.Compression{Method: "gzip", Level: 1})
-	if compression.Method != "gzip" || compression.Level != 1 {
-		t.Fatalf("unexpected GZIP metadata: %+v", compression)
+func TestRecoveryKitMatchesArchiveCompression(t *testing.T) {
+	resolve := func(engine, mode, level string) *compression.Resolved {
+		cfg, err := compression.Parse(mode, level)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolved := cfg.Resolve(engine)
+		return &resolved
 	}
-	var output bytes.Buffer
-	if err := source.Export(ctx, &output); err != nil {
-		t.Fatal(err)
+	for _, test := range []struct {
+		name, engine string
+		comp         *compression.Resolved
+		gzip, pipe   bool
+	}{
+		{"mongo before compression records", "mongo", nil, true, false},
+		{"mongo level", "mongo", resolve("mongo", "", "9"), true, false},
+		{"mongo none", "mongo", resolve("mongo", "none", ""), false, false},
+		{"mysql gzip", "mysql", resolve("mysql", "gzip", ""), false, true},
+		{"mysql default", "mysql", resolve("mysql", "", ""), false, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			readme := renderRecoveryKitReadme(recoveryKitMetadata{Engine: test.engine, BackupID: "demo"}, test.comp)
+			if strings.Contains(readme, "--gzip") != test.gzip || strings.Contains(readme, "| gzip -dc >") != test.pipe || strings.Contains(readme, "%!") {
+				t.Fatal(readme)
+			}
+		})
 	}
-	z, err := gzip.NewReader(&output)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer z.Close()
-	if got, err := io.ReadAll(z); err != nil || string(got) != payload {
-		t.Fatalf("invalid round trip: %d bytes, %v", len(got), err)
-	}
-	source, _ = compressSource(exportText(""), backup.Compression{Method: "gzip", Level: 9})
-	if err := source.Export(ctx, io.Discard); err == nil {
-		t.Fatal("empty export was accepted")
-	}
-	cancelled, cancel := context.WithCancel(ctx)
-	cancel()
-	source, _ = compressSource(exportText(payload), backup.Compression{Method: "gzip", Level: 1})
-	if err := source.Export(cancelled, io.Discard); err != context.Canceled {
-		t.Fatalf("cancelled export error = %v", err)
+}
+
+func TestNativeMongoArchiveAcceptsPlainAndGzip(t *testing.T) {
+	for content, valid := range map[string]bool{"\x1f\x8b\x08data": true, "\x6d\xe2\x99\x81data": true, "other data": false} {
+		path := filepath.Join(t.TempDir(), "archive")
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dump, err := nativeDump(file, []string{"database.archive.gz"}, "\x1f\x8b\x08", "\x6d\xe2\x99\x81")
+		if (err == nil) != valid {
+			t.Fatalf("%q: %v", content, err)
+		}
+		if valid {
+			if got, err := io.ReadAll(dump); err != nil || string(got) != content {
+				t.Fatalf("%q: %q, %v", content, got, err)
+			}
+			_ = dump.Close()
+		}
+		_ = file.Close()
 	}
 }

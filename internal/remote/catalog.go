@@ -131,7 +131,7 @@ func (c Catalog) Restore(ctx context.Context, id, identity, dest string) (backup
 	if err != nil {
 		return backup.Result{}, err
 	}
-	return backup.Run(ctx, decryptSource{m, identity}, dest)
+	return recoverTo(ctx, m, identity, dest)
 }
 
 // RestoreBounded authenticates the archive and bounds ciphertext and decoded data.
@@ -146,7 +146,7 @@ func (c Catalog) RestoreBounded(ctx context.Context, id, identity, dest string, 
 	if m.Bytes > maxBytes {
 		return backup.Result{}, errors.New("archive exceeds ciphertext size limit")
 	}
-	return backup.Run(ctx, boundedArchive{decryptSource{m, identity}, maxBytes}, dest)
+	return backup.Run(ctx, boundedArchive{recoverySource(m, identity), maxBytes}, dest)
 }
 
 type boundedArchive struct {

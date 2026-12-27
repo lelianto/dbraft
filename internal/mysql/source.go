@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lelianto/dbraft/internal/compression"
 	"io"
 	"os"
 	"os/exec"
@@ -88,7 +89,23 @@ func isMariaDB(ctx context.Context, dumpTool string, env []string) bool {
 	return err == nil && strings.Contains(strings.ToLower(string(output)), "mariadb")
 }
 
-func (s Source) Export(ctx context.Context, w io.Writer) error {
+func (s Source) Compression() (compression.Resolved, error) { return compression.ForEngine("mysql") }
+
+func (s Source) Export(ctx context.Context, w io.Writer) (err error) {
+	resolved, err := compression.ForEngine("mysql")
+	if err != nil {
+		return err
+	}
+	wrapped, err := compression.Wrap(w, resolved)
+	if err != nil {
+		return err
+	}
+	w = wrapped
+	defer func() {
+		if cerr := wrapped.Close(); err == nil {
+			err = cerr
+		}
+	}()
 	if err := ctx.Err(); err != nil {
 		return err
 	}

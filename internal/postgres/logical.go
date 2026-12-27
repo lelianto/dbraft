@@ -28,7 +28,6 @@ var pgIdentifierPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_$]*(\.[A-Za-z
 // DumpOptions configures logical PostgreSQL exports using native pg_dump.
 type DumpOptions struct {
 	Mode                BackupMode
-	CompressionLevel    *int
 	Schemas             []string
 	Tables              []string
 	ExcludeTables       []string
@@ -38,6 +37,7 @@ type DumpOptions struct {
 	NoOwner             bool
 	NoPrivileges        bool
 	IncludeDependencies bool
+	CompressionLevel    *int
 }
 
 // RestoreOptions configures native pg_restore execution into a clean target.
@@ -81,11 +81,10 @@ func BuildDumpArgs(opts DumpOptions) ([]string, error) {
 	}
 	args := []string{"--format=custom", "--no-password"}
 	if opts.CompressionLevel != nil {
-		level := *opts.CompressionLevel
-		if level < 0 || level > 9 {
-			return nil, errors.New("pg_dump compression level must be between 0 and 9")
+		if *opts.CompressionLevel < 0 || *opts.CompressionLevel > 9 {
+			return nil, errors.New("compression level must be from 0 to 9")
 		}
-		args = append(args, "--compress="+strconv.Itoa(level))
+		args = append(args, fmt.Sprintf("--compress=%d", *opts.CompressionLevel))
 	}
 	switch mode {
 	case ModeFull, ModeProviderSpecific:

@@ -1,7 +1,6 @@
 package remote
 
 import (
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/lelianto/dbraft/internal/backup"
+	"github.com/lelianto/dbraft/internal/compression"
 	"github.com/lelianto/dbraft/internal/storage"
 	"io"
 	"os"
@@ -18,15 +18,14 @@ import (
 )
 
 type Manifest struct {
-	Version    int
-	Signature  string
-	Path       string
-	Bytes      int64
-	SHA256     string
-	VerifiedAt time.Time
-	KeyID      string `json:",omitempty"`
-	// Omission preserves the bytes authenticated by older manifest signatures.
-	Compression *backup.Compression `json:",omitempty"`
+	Version     int
+	Signature   string
+	Path        string
+	Bytes       int64
+	SHA256      string
+	Compression *compression.Resolved `json:",omitempty"`
+	VerifiedAt  time.Time
+	KeyID       string `json:",omitempty"`
 }
 
 func Verify(ctx context.Context, m Manifest) error {
@@ -41,8 +40,7 @@ func Verify(ctx context.Context, m Manifest) error {
 }
 func validArchiveManifest(m Manifest) bool {
 	if !strings.HasSuffix(m.Path, ".age") ||
-		!remotePattern.MatchString(strings.TrimSuffix(m.Path, ".age")) || m.Bytes <= 0 || len(m.SHA256) != 64 ||
-		(m.Compression != nil && !m.Compression.Valid()) {
+		!remotePattern.MatchString(strings.TrimSuffix(m.Path, ".age")) || m.Bytes <= 0 || len(m.SHA256) != 64 {
 		return false
 	}
 	switch m.Version {
@@ -111,37 +109,6 @@ type decryptSource struct {
 }
 
 func (s decryptSource) Export(ctx context.Context, w io.Writer) error {
-	if s.m.Compression == nil || s.m.Compression.Method != "gzip" {
-		return s.decrypt(ctx, w)
-	}
-
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	r, p := io.Pipe()
-	done := make(chan error, 1)
-	go func() {
-		err := s.decrypt(ctx, p)
-		_ = p.CloseWithError(err)
-		done <- err
-	}()
-
-	z, err := gzip.NewReader(r)
-	if err == nil {
-		_, err = io.Copy(w, z)
-		_ = z.Close()
-	}
-	_ = r.Close()
-	if err != nil {
-		cancel()
-	}
-	decryptErr := <-done
-	if err != nil {
-		return fmt.Errorf("decompress backup: %w", err)
-	}
-	return decryptErr
-}
-
-func (s decryptSource) decrypt(ctx context.Context, w io.Writer) error {
 	backend, key, err := archiveLocation(s.m.Path)
 	if err != nil {
 		return err
@@ -170,13 +137,7 @@ func (s decryptSource) decrypt(ctx context.Context, w io.Writer) error {
 	_ = input.Close()
 	done := make(chan error, 1)
 	go func() {
-		_, err := io.CopyN(feed, io.TeeReader(reader, c), s.m.Bytes)
-		if err == nil {
-			_, overflow := io.CopyN(io.Discard, reader, 1)
-			if overflow != io.EOF {
-				err = errors.New("download exceeds manifest size or could not be verified")
-			}
-		}
+		_, err := io.Copy(feed, io.TeeReader(reader, c))
 		_ = feed.Close()
 		done <- err
 	}()
@@ -200,6 +161,39 @@ func (s decryptSource) decrypt(ctx context.Context, w io.Writer) error {
 	return nil
 }
 
+// recoverTo writes the archive in the format the engine's restore tool reads.
+// The compression record comes from the authenticated manifest.
+func recoverTo(ctx context.Context, m Manifest, identity, dest string) (backup.Result, error) {
+	return backup.Run(ctx, recoverySource(m, identity), dest)
+}
+
+func recoverySource(m Manifest, identity string) backup.Source {
+	var src backup.Source = decryptSource{m, identity}
+	if compression.NeedsUnwrap(m.Compression) {
+		src = unwrapSource{src}
+	}
+	return src
+}
+
+type unwrapSource struct{ source backup.Source }
+
+func (s unwrapSource) Export(ctx context.Context, w io.Writer) error {
+	reader, writer := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := s.source.Export(ctx, writer)
+		_ = writer.CloseWithError(err)
+		done <- err
+	}()
+	unwrapErr := compression.Unwrap(w, reader)
+	_ = reader.CloseWithError(unwrapErr)
+	sourceErr := <-done
+	if unwrapErr != nil {
+		return unwrapErr
+	}
+	return sourceErr
+}
+
 // RestoreArchive recovers a local dump without touching any database.
 func RestoreArchive(ctx context.Context, m Manifest, identity, dest string) (backup.Result, error) {
 	if identity == "" || dest == "" {
@@ -208,5 +202,5 @@ func RestoreArchive(ctx context.Context, m Manifest, identity, dest string) (bac
 	if err := Verify(ctx, m); err != nil {
 		return backup.Result{}, err
 	}
-	return backup.Run(ctx, decryptSource{m, identity}, dest)
+	return recoverTo(ctx, m, identity, dest)
 }

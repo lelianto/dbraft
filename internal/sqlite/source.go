@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lelianto/dbraft/internal/compression"
 	"io"
 	"os"
 	"os/exec"
@@ -35,7 +36,23 @@ func databasePath() (string, error) {
 	return path, nil
 }
 
-func (Source) Export(ctx context.Context, w io.Writer) error {
+func (Source) Compression() (compression.Resolved, error) { return compression.ForEngine("sqlite") }
+
+func (Source) Export(ctx context.Context, w io.Writer) (err error) {
+	resolved, err := compression.ForEngine("sqlite")
+	if err != nil {
+		return err
+	}
+	wrapped, err := compression.Wrap(w, resolved)
+	if err != nil {
+		return err
+	}
+	w = wrapped
+	defer func() {
+		if cerr := wrapped.Close(); err == nil {
+			err = cerr
+		}
+	}()
 	if err := ctx.Err(); err != nil {
 		return err
 	}

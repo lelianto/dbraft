@@ -13,7 +13,6 @@ import {RequestError} from "./request-error";
 const exec = promisify(execFile);
 const backupID = /^[A-Za-z0-9_-]{1,100}$/;
 const activeRestores = new Set<string>();
-const gzipHeader = Buffer.from([0x1f, 0x8b, 0x08]);
 
 function source(connection: ManagedConnection) {
   return connection.provider === "neon" ? "postgres" : connection.provider;
@@ -100,6 +99,18 @@ function databaseAddress(connection: ManagedConnection) {
   if (connection.provider === "sqlite") return JSON.stringify(["sqlite", decodeURIComponent(url.pathname)]);
   const defaultPort = connection.provider === "mongo" ? "27017" : (connection.provider === "mysql" || connection.provider === "mariadb") ? "3306" : "5432";
   return JSON.stringify([url.hostname, url.port || defaultPort, databaseName(connection)]);
+}
+
+/** Backups made with compression turned off hold a plain archive, which mongorestore rejects with --gzip. */
+export async function isGzipFile(path: string) {
+  const file = await open(path);
+  try {
+    const header = Buffer.alloc(2);
+    const {bytesRead} = await file.read(header, 0, 2, 0);
+    return bytesRead === 2 && header[0] === 0x1f && header[1] === 0x8b;
+  } finally {
+    await file.close();
+  }
 }
 
 async function pipeFileToMysql(provider: "mysql" | "mariadb", args: string[], filePath: string, env: NodeJS.ProcessEnv, signal: AbortSignal) {
@@ -190,9 +201,7 @@ export async function restoreDatabase(connection: ManagedConnection, dir: string
       const path = await recoverArchive(connection, dir, body, signal, true);
       await checkEmpty();
       const from = databaseName(connection) + ".*";
-      const {header} = await archiveInfo(path);
-      const compression = header.subarray(0, 3).equals(gzipHeader) ? ["--gzip"] : [];
-      await runTool("mongorestore", ["--config", configuration, "--archive=" + path, ...compression, "--stopOnError", "--nsInclude", from,
+      await runTool("mongorestore", ["--config", configuration, "--archive=" + path, ...(await isGzipFile(path) ? ["--gzip"] : []), "--stopOnError", "--nsInclude", from,
         "--nsFrom", from, "--nsTo", targetName + ".*"], env, signal,
         "MongoDB restore failed. The isolated destination may contain partially restored data.");
     } else {
@@ -211,26 +220,24 @@ export async function restoreDatabase(connection: ManagedConnection, dir: string
   }
 }
 
-async function archiveInfo(path: string) {
+export async function streamLocalArchive(path: string, dir: string) {
   const file = await open(path);
   const header = Buffer.alloc(4);
+  let size: number;
   try {
     await file.read(header, 0, header.length, 0);
-    return {header, size: (await file.stat()).size};
+    size = (await file.stat()).size;
   } finally {
     await file.close();
   }
-}
-
-export async function streamLocalArchive(path: string, dir: string) {
-  const {header, size} = await archiveInfo(path);
   const filename = header.equals(Buffer.from([0x50, 0x4b, 0x03, 0x04])) ? "database-with-metadata.zip" :
     path.endsWith(".archive") ? "database.archive" :
     path.endsWith(".db") ? "database.db" :
     path.endsWith(".sql") ? "database.sql" : "database.dump";
+  const suffix = header[0] === 0x1f && header[1] === 0x8b ? ".gz" : "";
   const stream = createReadStream(path);
   stream.once("close", () => {void rm(dir, {recursive: true, force: true}).catch(() => {});});
   return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, {headers: {"Content-Type": "application/octet-stream",
-    "Content-Disposition": `attachment; filename="${filename}${header.subarray(0, 3).equals(gzipHeader) ? ".gz" : ""}"`,
+    "Content-Disposition": `attachment; filename="${filename}${suffix}"`,
     "Content-Length": String(size), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}});
 }
