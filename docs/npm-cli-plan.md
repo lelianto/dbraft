@@ -10,7 +10,7 @@ Versi pertama mencakup tujuan **lokal**, **Google Drive**, dan **S3**. Terminal 
 
 Paket `@dbraft/cli` menjalankan binary yang sama untuk `dbraft context` dan `dbraft mcp`. Developer bisa membuat checkpoint, mengarsipkan timeline, dan memberikan handoff ke agent lain dari paket yang sudah dipasang di proyek. `dbraft mcp` menyediakan akses baca ke konteks lokal. Operator memilih proyek saat server diluncurkan dan dapat membatasi akses ke satu task atau worktree. Lihat [panduan Context Timeline dan MCP](context-quickstart.md#mcp-baca-saja).
 
-Launcher, staging paket platform, dan uji instalasi offline tersedia di [`npm/`](../npm/). Nama scope masih merupakan nama kandidat rilis. Registry npm dan MCP Registry belum menjadi prasyarat untuk membuat atau menguji tarball lokal.
+Launcher, staging paket platform, dan uji instalasi offline tersedia di [`npm/`](../npm/). Prarilis resmi tersedia sebagai `@dbraft/cli@next` di npm dan Context Timeline terdaftar di [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.lelianto%2Fdbraft-context). Tarball lokal dapat diuji secara offline.
 
 ### Staging dan uji lokal
 
@@ -23,7 +23,7 @@ npm pack --ignore-scripts "$stage/cli"
 node --test npm/cli.test.mjs
 ```
 
-Uji membuat tarball launcher dan binary platform, memasang keduanya di proyek kosong dengan `--offline --ignore-scripts`, lalu memakai `node_modules/.bin/dbraft` untuk membuat checkpoint dan memanggil MCP. Build platform menghasilkan checksum SHA-256 sebagai bahan verifikasi rilis. Paket launcher membawa `llms.txt` dan kandidat `server.json` dengan versi yang sama. Gunakan instalasi manual dari panduan sampai versi paket tersedia di registry.
+Uji membuat tarball launcher dan binary platform, memasang keduanya di proyek kosong dengan `--offline --ignore-scripts`, lalu memakai `node_modules/.bin/dbraft` untuk membuat checkpoint dan memanggil MCP. Build platform menghasilkan checksum SHA-256 sebagai bahan verifikasi rilis. Paket launcher membawa `llms.txt` dan kandidat `server.json` dengan versi yang sama. Untuk menggunakan prarilis yang sudah terbit, jalankan `npm install --save-dev --save-exact @dbraft/cli@0.7.0-rc.1`.
 
 ## Discovery untuk coding agent
 
@@ -45,7 +45,7 @@ curl -sS http://localhost:3000/api/a2a \
 
 ## Alur pengguna
 
-1. Pasang paket npm dengan versi yang dipin di proyek. Nama kerja paket adalah `@dbraft/cli`, bergantung pada ketersediaan dan kepemilikan scope npm.
+1. Pasang paket npm dengan versi yang dipin di proyek. Paket resmi menggunakan scope `@dbraft` dengan nama `@dbraft/cli`.
 2. Jalankan perintah setup interaktif yang diusulkan, `dbraft init`. Pilih profil database yang sudah terkonfigurasi atau masukkan referensi ke kredensial lokal. Tampilkan prasyarat yang kurang sebelum meminta pengguna menjalankan backup.
 3. Pilih tujuan backup dan konfirmasikan database serta direktori, folder, atau prefix yang akan dipakai.
 4. Jalankan backup pertama. Tampilkan ID backup, lokasi arsip, dan status verifikasi setelah pembacaan ulang berhasil. Berikan langkah untuk menguji restore pada target terpisah yang kosong.

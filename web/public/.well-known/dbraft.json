@@ -13,8 +13,11 @@
     "binaryGuide": "https://github.com/lelianto/dbraft/blob/main/docs/installation.md",
     "npm": {
       "packageName": "@dbraft/cli",
-      "status": "local-staging",
-      "guide": "https://github.com/lelianto/dbraft/blob/main/docs/npm-cli-plan.md"
+      "status": "prerelease",
+      "guide": "https://github.com/lelianto/dbraft/blob/main/docs/npm-cli-plan.md",
+      "distTag": "next",
+      "version": "0.7.0-rc.1",
+      "url": "https://www.npmjs.com/package/@dbraft/cli"
     }
   }
 }

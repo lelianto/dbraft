@@ -3,17 +3,67 @@
   "name": "io.github.lelianto/dbraft-context",
   "title": "DBRaft Context Timeline",
   "description": "Read saved coding-agent checkpoints and handoff evidence through scoped local stdio.",
-  "version": "0.1.0",
+  "version": "0.7.0-rc.1",
   "websiteUrl": "https://github.com/lelianto/dbraft/blob/main/docs/context-quickstart.md#mcp-baca-saja",
-  "repository": { "url": "https://github.com/lelianto/dbraft", "source": "github" },
+  "repository": {
+    "url": "https://github.com/lelianto/dbraft",
+    "source": "github"
+  },
   "_meta": {
     "io.modelcontextprotocol.registry/publisher-provided": {
       "installation": "local-cli",
       "transport": "stdio",
       "command": "dbraft",
-      "arguments": ["mcp", "-project", "PROJECT_ID"],
+      "arguments": [
+        "mcp",
+        "-project",
+        "PROJECT_ID"
+      ],
       "readOnly": true,
-      "tools": ["context_timeline", "context_search", "context_show", "context_handoff"]
+      "tools": [
+        "context_timeline",
+        "context_search",
+        "context_show",
+        "context_handoff"
+      ]
     }
-  }
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@dbraft/cli",
+      "version": "0.7.0-rc.1",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        },
+        {
+          "type": "named",
+          "name": "-project",
+          "description": "Authorized DBRaft context project ID",
+          "isRequired": true
+        },
+        {
+          "type": "named",
+          "name": "-task",
+          "description": "Restrict access to one task"
+        },
+        {
+          "type": "named",
+          "name": "-worktree",
+          "description": "Restrict access to one worktree ID"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "DBRAFT_CONTEXT_DIR",
+          "description": "Absolute path to the local DBRaft context store"
+        }
+      ]
+    }
+  ]
 }

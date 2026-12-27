@@ -47,7 +47,11 @@ test("public landing leaves the dashboard and connection data protected", {timeo
   }
   const discovery = await fetch(origin + "/.well-known/dbraft.json");
   assert.equal(discovery.status, 200);
-  assert.equal((await discovery.json()).installation.npm.status, "local-staging");
+  const npm = (await discovery.json()).installation.npm;
+  assert.equal(npm.status, "prerelease");
+  assert.equal(npm.distTag, "next");
+  assert.equal(npm.packageName, "@dbraft/cli");
+  assert.match(npm.version, /^\d+\.\d+\.\d+-rc\.\d+$/);
   const llms = await fetch(origin + "/.well-known/llms.txt");
   assert.equal(llms.status, 200);
   assert.match(await llms.text(), /^# DBRaft/);
@@ -57,7 +61,10 @@ test("public landing leaves the dashboard and connection data protected", {timeo
   assert.match(await security.text(), /^Contact: https:\/\/github.com\/lelianto\/dbraft\/security\/advisories\/new/m);
   const mcp = await fetch(origin + "/.well-known/mcp.json");
   assert.equal(mcp.status, 200);
-  assert.equal((await mcp.json())._meta["io.modelcontextprotocol.registry/publisher-provided"].transport, "stdio");
+  const server = await mcp.json();
+  assert.equal(server._meta["io.modelcontextprotocol.registry/publisher-provided"].transport, "stdio");
+  assert.equal(server.version, npm.version);
+  assert.ok(server.packages.some(entry => entry.identifier === npm.packageName && entry.version === npm.version));
   const cardResponse = await fetch(origin + "/.well-known/agent-card.json");
   assert.equal(cardResponse.status, 200);
   const card = await cardResponse.json();
