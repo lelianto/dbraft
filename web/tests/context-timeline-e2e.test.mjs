@@ -94,7 +94,7 @@ test("dashboard reads real saved context, finds evidence and previews a handoff 
     await page.getByRole("option", {name: "Review changes"}).waitFor();
     if (process.env.DBRAFT_CONTEXT_SCREENSHOT) await page.screenshot({path: process.env.DBRAFT_CONTEXT_SCREENSHOT});
     await page.keyboard.press("Escape");
-    assert.equal(await mode.evaluate(element => element === document.activeElement), true);
+    await mode.and(page.locator(":focus")).waitFor({state: "attached"});
     await page.getByRole("textbox", {name: "Search saved evidence"}).fill("smoke test");
     await page.getByRole("button", {name: "Search", exact: true}).click();
     await page.getByRole("heading", {name: "Evidence matches"}).waitFor();
