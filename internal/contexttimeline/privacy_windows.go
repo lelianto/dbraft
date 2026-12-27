@@ -42,7 +42,7 @@ if ($env:DBRAFT_ACL_ACTION -eq 'restrict') {
   $acl.AddAccessRule($rule)
   [System.IO.Directory]::SetAccessControl($env:DBRAFT_ACL_PATH, $acl)
 } else {
-  $acl = Get-Acl -LiteralPath $env:DBRAFT_ACL_PATH
+  $acl = [System.IO.Directory]::GetAccessControl($env:DBRAFT_ACL_PATH, [Security.AccessControl.AccessControlSections]::Access)
   $allowed = @($sid.Value, 'S-1-5-18', 'S-1-5-32-544')
   foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
     if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $allowed) { throw 'Directory grants access to another account' }
