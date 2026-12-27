@@ -164,11 +164,15 @@ func (s decryptSource) Export(ctx context.Context, w io.Writer) error {
 // recoverTo writes the archive in the format the engine's restore tool reads.
 // The compression record comes from the authenticated manifest.
 func recoverTo(ctx context.Context, m Manifest, identity, dest string) (backup.Result, error) {
+	return backup.Run(ctx, recoverySource(m, identity), dest)
+}
+
+func recoverySource(m Manifest, identity string) backup.Source {
 	var src backup.Source = decryptSource{m, identity}
 	if compression.NeedsUnwrap(m.Compression) {
 		src = unwrapSource{src}
 	}
-	return backup.Run(ctx, src, dest)
+	return src
 }
 
 type unwrapSource struct{ source backup.Source }

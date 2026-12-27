@@ -1,0 +1,19 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.lelianto/dbraft-context",
+  "title": "DBRaft Context Timeline",
+  "description": "Read saved coding-agent checkpoints and handoff evidence through scoped local stdio.",
+  "version": "0.1.0",
+  "websiteUrl": "https://github.com/lelianto/dbraft/blob/main/docs/context-quickstart.md#mcp-baca-saja",
+  "repository": { "url": "https://github.com/lelianto/dbraft", "source": "github" },
+  "_meta": {
+    "io.modelcontextprotocol.registry/publisher-provided": {
+      "installation": "local-cli",
+      "transport": "stdio",
+      "command": "dbraft",
+      "arguments": ["mcp", "-project", "PROJECT_ID"],
+      "readOnly": true,
+      "tools": ["context_timeline", "context_search", "context_show", "context_handoff"]
+    }
+  }
+}

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added Context Timeline for local Codex and Claude Code sessions. Browse Git-linked checkpoints and local test results, or use read-only MCP to prepare a handoff. [Context Timeline setup](https://github.com/lelianto/dbraft/blob/main/docs/context-quickstart.md)
+
 ## v0.6.0 (2026-12-26)
 
 ### Backup and recovery

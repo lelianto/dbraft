@@ -1,0 +1,5 @@
+Contact: https://github.com/lelianto/dbraft/security/advisories/new
+Expires: 2027-06-30T00:00:00Z
+Preferred-Languages: en, id
+Canonical: https://dbraft.com/.well-known/security.txt
+Policy: https://github.com/lelianto/dbraft/blob/main/SECURITY.md

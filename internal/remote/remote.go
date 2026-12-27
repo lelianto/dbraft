@@ -81,6 +81,20 @@ func RunWithUploadCheck(ctx context.Context, src backup.Source, recipient, desti
 	if err != nil {
 		return backup.Result{}, err
 	}
+	var check func(backup.Result) error
+	if beforeUpload != nil {
+		check = func(backup.Result) error { return beforeUpload() }
+	}
+	return runEncrypted(ctx, src, recipient, destination, name, mode.Mode != compression.ModeDefault, check)
+}
+
+// RunWithResultCheck records the staged ciphertext digest before uploading a
+// source whose compression format is defined independently of database settings.
+func RunWithResultCheck(ctx context.Context, src backup.Source, recipient, destination, name string, check func(backup.Result) error) (backup.Result, error) {
+	return runEncrypted(ctx, src, recipient, destination, name, true, check)
+}
+
+func runEncrypted(ctx context.Context, src backup.Source, recipient, destination, name string, recordCompression bool, beforeUpload func(backup.Result) error) (backup.Result, error) {
 	if !recipientPattern.MatchString(recipient) {
 		return backup.Result{}, errors.New("native age public recipient required")
 	}
@@ -108,7 +122,7 @@ func RunWithUploadCheck(ctx context.Context, src backup.Source, recipient, desti
 		return backup.Result{}, err
 	}
 	if beforeUpload != nil {
-		if err := beforeUpload(); err != nil {
+		if err := beforeUpload(result); err != nil {
 			return backup.Result{}, err
 		}
 	}
@@ -120,7 +134,7 @@ func RunWithUploadCheck(ctx context.Context, src backup.Source, recipient, desti
 	result.Path = target
 	m := Manifest{Path: target, Bytes: result.Bytes, SHA256: result.SHA256}
 	// Default archives keep the historical manifest shape for older recovery hosts.
-	if mode.Mode != compression.ModeDefault {
+	if recordCompression {
 		m.Compression = result.Compression
 	}
 	keys.prepare(&m)
