@@ -71,7 +71,7 @@ jobs:
           push: true
           tags: |
             ghcr.io/${{ github.repository_owner }}/dbraft:${{ github.ref_name }}
-            ghcr.io/${{ github.repository_owner }}/dbraft:latest
+            ${{ !contains(github.ref_name, '-') && format('ghcr.io/{0}/dbraft:latest', github.repository_owner) || '' }}
           build-args: |
             DBRAFT_VERSION=${{ github.ref_name }}
       - name: Record multi-arch image digest checksum
