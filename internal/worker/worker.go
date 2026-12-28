@@ -37,6 +37,7 @@ type Worker struct {
 	dir      string
 	run      backupRunner
 	mu       sync.Mutex
+	drillMu  sync.Mutex
 	delivery atomic.Pointer[Record]
 	drained  atomic.Bool
 	context  context.Context
@@ -235,12 +236,16 @@ func (w *Worker) finish(ctx context.Context, rec Record, path string, run backup
 }
 
 func saveRecord(dir, path string, rec Record, create bool) error {
+	return saveState(dir, path, rec, create)
+}
+
+func saveState(dir, path string, record any, create bool) error {
 	tmp, err := os.CreateTemp(dir, ".record-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	err = json.NewEncoder(tmp).Encode(rec)
+	err = json.NewEncoder(tmp).Encode(record)
 	if err == nil {
 		err = tmp.Sync()
 	}

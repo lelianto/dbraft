@@ -68,6 +68,8 @@ func (w *Worker) Management(token string, catalog Catalog) http.Handler {
 		case r.Method == "GET" && r.URL.Path == "/manage/calendar":
 			w.serveCalendar(ctx, rw, query)
 			return
+		case r.Method == "GET" && r.URL.Path == "/manage/restore-drills":
+			data, err = w.RestoreDrills()
 		case r.Method == "GET" && r.URL.Path == "/manage/alerts":
 			var records []Record
 			records, err = w.records(ctx)
@@ -75,6 +77,12 @@ func (w *Worker) Management(token string, catalog Catalog) http.Handler {
 				items := backupAlerts(records, time.Now())
 				if report, reportErr := w.LastIntegrityReport(); reportErr == nil && report != nil {
 					items = mergeAlerts(items, integrityAlerts(report))
+				}
+				if history, historyErr := w.RestoreDrills(); historyErr == nil && len(history.Runs) > 0 {
+					run := history.Runs[0]
+					if run.Status == "failed" || run.Status == "missed" {
+						items = mergeAlerts(items, []backupAlert{{"drill-" + run.Slot.Format(slotLayout), "restore-drill-" + run.Status, run.Finished}})
+					}
 				}
 				data = map[string]any{"items": items}
 			}
@@ -166,7 +174,7 @@ func (w *Worker) Management(token string, catalog Catalog) http.Handler {
 					w.applyRetention(ctx, rw, r, catalog, policy)
 					return
 				}
-				data, err = dryRun(ctx, catalog, policy)
+				data, err = w.dryRun(ctx, catalog, policy)
 			}
 		default:
 			managementJSON(rw, http.StatusNotFound, map[string]string{"error": "Unknown management operation"})
@@ -315,7 +323,14 @@ func retentionPolicy(query url.Values) (retention.Policy, bool) {
 	return policy, true
 }
 
-func dryRun(ctx context.Context, catalog Catalog, policy retention.Policy) (retentionPreview, error) {
+func (w *Worker) dryRun(ctx context.Context, catalog Catalog, policy retention.Policy) (retentionPreview, error) {
+	history, err := w.restoreDrillSnapshot()
+	if err != nil {
+		return retentionPreview{}, err
+	}
+	if history.LastSuccess != nil {
+		policy.LastRestored = history.LastSuccess.BackupID
+	}
 	ids, err := catalog.List(ctx)
 	if err != nil {
 		return retentionPreview{}, err
@@ -385,7 +400,7 @@ func (w *Worker) applyRetention(ctx context.Context, rw http.ResponseWriter, r *
 		managementJSON(rw, http.StatusServiceUnavailable, map[string]string{"error": "Worker configuration changing"})
 		return
 	}
-	preview, err := dryRun(ctx, catalog, policy)
+	preview, err := w.dryRun(ctx, catalog, policy)
 	if err != nil {
 		managementJSON(rw, http.StatusServiceUnavailable, map[string]string{"error": "Retention verification unavailable"})
 		return

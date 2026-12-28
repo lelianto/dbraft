@@ -37,6 +37,33 @@ The worker exposes the same scan through the management API and can run it on a 
 
 Scans share the worker execution slot with backups and retention deletion, so a scan is skipped or returns `409` while a backup is running. Integrity issues appear in `GET /manage/alerts` as `integrity-*` alerts with the affected backup ID.
 
+## Scheduled restore drills
+
+An opt-in standalone PostgreSQL worker can restore its most recent completed backup into a temporary database and run an application-specific check after the restore commits. Configure a separate PostgreSQL instance for drills, with access limited to operators authorized to handle the restored data. Use a dedicated login with `CREATEDB` and the drill instance's TLS CA. In the dedicated password file, use `*` for the database field and scope the entry to the drill host, port, and user so it also matches generated database names. The worker drops the database after validation, including after a validation failure or graceful cancellation. If a process is killed before cleanup completes, review the worker logs and check for orphaned `dbraft_drill_*` databases on the drill instance.
+
+```sh
+export DBRAFT_RESTORE_DRILL_CRON='0 4 * * *'
+export DBRAFT_RESTORE_DRILL_TIMEZONE='Asia/Jakarta'
+export DBRAFT_RESTORE_DRILL_IDENTITY='/path/to/drill-age-identity'
+export DBRAFT_RESTORE_DRILL_PGHOST='drill-postgres.example.internal'
+export DBRAFT_RESTORE_DRILL_PGPORT='5432'
+export DBRAFT_RESTORE_DRILL_PGUSER='dbraft_drill'
+export DBRAFT_RESTORE_DRILL_PGDATABASE='postgres'
+export DBRAFT_RESTORE_DRILL_PGPASSFILE='/path/to/drill.pgpass'
+export DBRAFT_RESTORE_DRILL_PGSSLROOTCERT='/path/to/drill-ca.pem'
+export DBRAFT_RESTORE_DRILL_CHECK='SELECT count(*) > 0 FROM public.recovery_fixture'
+```
+
+The check is operator-supplied SQL. Use a single scalar boolean `SELECT` without a trailing semicolon. Choose an invariant for your application, such as expected relationships or the presence of a known record. Use a private temporary filesystem for the decrypted archive and protect the age identity with the worker user's permissions. The recovery deadline is 30 minutes, and both ciphertext and decoded archive size are limited to 10 GiB.
+
+You can use `DBRAFT_RESTORE_DRILL_INTERVAL` instead of cron. Schedule the drill outside the backup window because both jobs use the same worker execution slot. The drill uses the newest successfully completed backup from this worker's persistent history. Archives produced by a separate CLI invocation have no worker history record. A failure on the selected archive stays visible for that run.
+
+For a standalone SQLite worker, use the same schedule and identity settings. The worker opens the recovered database read-only in its private temporary directory and checks SQLite integrity. Set `DBRAFT_RESTORE_DRILL_CHECK` to a query returning one integer value of `1` when the restored data passes. PostgreSQL connection settings are unnecessary for SQLite drills.
+
+The dashboard **Recovery** page and private `GET /manage/restore-drills` endpoint show the latest 20 attempts and the last successful drill. The backup age uses the recorded start of the backup as the recovery-point estimate. Duration includes archive recovery, database restore, validation, and cleanup. The private `GET /manage/alerts` feed includes the latest failed attempt or a missed slot when the worker was busy or stopping. Use independent monitoring of the last successful drill to detect worker downtime.
+
+Retention protects the backup ID from the last successful drill. The preview lists this protection, and confirmed deletion checks it again before removing any selected backup.
+
 ## Monitoring
 
 Run the freshness probe from independent monitoring on the private network. Send `GET /manage/backup-freshness?maxAgeSeconds=93600` with the management bearer token. The example gives a daily backup two hours of slack. Choose the age limit from the backup interval and the agreed RPO. A `200` reports `fresh` with the last successful built-in or SendMQ execution ID and its start and finish timestamps. A `503` reports `missing` or `stale`, or a management error. Alert on non-`200` responses and connection failures. The probe uses the worker execution history, so SendMQ trials count toward freshness. Use SendMQ run history for per-schedule delivery monitoring and run periodic restores to confirm recovery.

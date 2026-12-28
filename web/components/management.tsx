@@ -30,7 +30,7 @@ type AuditItem = {id: number; timestamp: string; actor: string; action: string; 
 type AuditPage = {items: AuditItem[]; total: number; page: number; pageSize: number; pageCount: number};
 type Plan = {candidates: string[]; unverified: string[]; verifiedCount: number; kept?: {id: string; created: string; reasons: string[]}[]};
 const tierNames = ["daily", "weekly", "monthly", "yearly"] as const;
-const reasonNames: Record<string, string> = {minimum: "Minimum copies", recent: "Within age limit", daily: "Daily", weekly: "Weekly", monthly: "Monthly", yearly: "Yearly"};
+const reasonNames: Record<string, string> = {minimum: "Minimum copies", recent: "Within age limit", daily: "Daily", weekly: "Weekly", monthly: "Monthly", yearly: "Yearly", "restore-tested": "Last successful restore drill"};
 const sizeNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 1});
 function size(bytes: number) {
   const units = ["B", "KB", "MB", "GB", "TB", "PB"];
@@ -492,7 +492,10 @@ export function Management({database, view, historyVersion}: {
               <div><p>No recent alerts</p><span>Failures and stalled executions appear here.</span></div>
             </div> : <ul className="alert-list">
               {alerts.map(alert => <li key={alert.id}>
-                <strong>{alert.kind === "failed" ? "Failed" : "Stalled"}</strong>
+                <strong>{({
+                  failed: "Failed", stalled: "Stalled",
+                  "restore-drill-failed": "Restore drill failed", "restore-drill-missed": "Restore drill missed",
+                } as Record<string, string>)[alert.kind] ?? alert.kind.replaceAll("-", " ")}</strong>
                 <span className="execution-id">{alert.id}</span><span>{timestamp(alert.since)}</span>
               </li>)}
             </ul>}

@@ -13,6 +13,12 @@ Uji berikut berjalan di GitHub Actions Linux dengan fixture sintetis dan backend
 | 2026-12-16 | `2f11040` | MariaDB 11.4.14 | CLI dan worker via TLS | Lulus, hasil restore kedua arsip cocok dengan fixture sumber | <1 dtk | <1 dtk | [Job MariaDB](https://github.com/lelianto/dbraft/actions/runs/49811462015/job/153469334452) |
 | 2026-12-18 | `ci.yml` (`minio-s3`) | MinIO S3-compatible (TLS + prefix-scoped user) | CLI + `rclone` S3 + `recovery-kit` + PostgreSQL restore | Lulus di CI (`tests/live/minio.sh`): hanya ciphertext `age-encryption.org/v1` + manifest `.age.json` tersimpan; restore target kosong cocok dengan `postgres-verify.sql`; target berisi, manifest diubah, secret salah, dan prefix di luar policy ditolak | <5 dtk | <5 dtk | `tests/live/minio.sh` |
 
+Uji lokal 27 Desember 2026 menjalankan restore drill terjadwal melalui PostgreSQL 18 dan MinIO lewat TLS. Arsip sintetis dipulihkan ke database sementara dan kueri validasi dijalankan setelah commit. Uji juga mengonfirmasi penghapusan database sementara, riwayat sukses setelah restart, proteksi retensi, dan alert saat kueri validasi sengaja gagal. Salinan arsip terenkripsi dipulihkan dengan `age` dan `pg_restore` saat worker dan MinIO berhenti. Jalur reguler tercakup oleh `minio-s3` di CI. [Skrip uji](../tests/live/minio.sh)
+
+Uji upgrade dan rollback lokal memakai biner dari `0623e95` sebagai versi awal. Worker versi awal membuat backup, worker baru memulihkan dan memvalidasi backup itu, lalu worker versi awal kembali membaca riwayat, memverifikasi arsip, dan memulihkannya. Untuk mengulang skenario tersebut, jalankan skrip yang sama dengan `DBRAFT_PREVIOUS_TEST_BIN` menunjuk biner versi awal dan `DBRAFT_TEST_BIN` menunjuk biner baru.
+
+Uji SQLite lokal pada tanggal yang sama memulihkan arsip terenkripsi yang dibuat saat transaksi tulis berlangsung. Worker standalone menjalankan drill terjadwal dan mencatat ID arsip yang lulus pemeriksaan integritas dan kueri data. [Skrip uji SQLite](../tests/live/sqlite.sh)
+
 ## Validasi UX mobile & ringkasan kesehatan dashboard (UX-08)
 
 Viewport mobile yang didukung dan divalidasi otomatis lewat Playwright Chromium (`DBRAFT_BROWSER_TEST=1 npm test` di `web.yml`):
