@@ -33,6 +33,8 @@ type Policy struct {
 	MaxAge  time.Duration
 	MinKeep int
 	Tiers   Tiers
+	// LastRestored is the backup ID from the latest successful restore drill.
+	LastRestored string
 }
 
 // Kept is a verified backup the policy retains, with every rule that protects it.
@@ -100,6 +102,9 @@ func Evaluate(entries []Entry, now time.Time, policy Policy) Decision {
 		}
 		if now.Sub(e.Created) <= policy.MaxAge {
 			reasons = append(reasons, "recent")
+		}
+		if e.Path == policy.LastRestored {
+			reasons = append(reasons, "restore-tested")
 		}
 		for _, t := range tiers {
 			if t.count == 0 {

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+trap 'printf "MinIO restore test failed at line %s\n" "$LINENO" >&2' ERR
 
 # Live MinIO S3-compatible storage validation (#53).
 # Runs against a TLS-enabled MinIO server with a prefix-scoped least-privilege user,
@@ -23,8 +24,13 @@ fi
 
 MINIO_CONTAINER="dbraft-minio-live-$$"
 PG_DATA="$WORK_DIR/pgdata"
+worker_pid=""
 
 cleanup() {
+  if [[ -n "$worker_pid" ]]; then
+    kill "$worker_pid" 2>/dev/null || true
+    wait "$worker_pid" 2>/dev/null || true
+  fi
   if [ -d "$PG_DATA" ]; then
     su -s /bin/sh postgres -c "$PG_BIN/pg_ctl -D '$PG_DATA' -m immediate stop" >/dev/null 2>&1 || true
   fi
@@ -146,6 +152,14 @@ export PGSSLMODE=verify-full PGSSLROOTCERT="$WORK_DIR/ca.crt"
 psql -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE minio_src;" -c "CREATE DATABASE minio_dst;" >/dev/null
 psql -d minio_src -v ON_ERROR_STOP=1 -f "$ROOT_DIR/tests/live/postgres-fixture.sql" >/dev/null
 export PGDATABASE=minio_src
+snapshot() {
+  psql -XAt -d "$1" -v ON_ERROR_STOP=1 -f "$ROOT_DIR/tests/live/postgres-verify.sql"
+}
+snapshot minio_src >"$WORK_DIR/source-state"
+verify_snapshot() {
+  snapshot "$1" >"$WORK_DIR/target-state"
+  diff -u "$WORK_DIR/source-state" "$WORK_DIR/target-state"
+}
 
 # 5. Build dbraft and configure verified TLS rclone MinIO remote (scoped user).
 DBRAFT_BIN="${DBRAFT_TEST_BIN:-$WORK_DIR/dbraft}"
@@ -188,7 +202,8 @@ BACKUP_MANIFEST="$(jq -er '.Manifest' <<<"$BACKUP_JSON")"
 test -n "$BACKUP_ID"
 
 # Direct MinIO inspection: verify ciphertext header (no plaintext SQL/PGDMP) and manifest presence.
-rclone cat -- "$BACKUP_PATH" | head -n 1 | grep -Fq "age-encryption.org/v1"
+rclone cat -- "$BACKUP_PATH" >"$WORK_DIR/offline.age"
+head -n 1 "$WORK_DIR/offline.age" | grep -Fxq "age-encryption.org/v1"
 rclone cat -- "$BACKUP_MANIFEST" > "$WORK_DIR/manifest.age.json"
 "$DBRAFT_BIN" verify -manifest "$WORK_DIR/manifest.age.json" >/dev/null
 
@@ -198,7 +213,7 @@ test -s "$WORK_DIR/recovery-kit.zip"
 
 # Restore into empty minio_dst database and verify rows/schema/RLS match fixture.
 "$DBRAFT_BIN" restore -id "$BACKUP_ID" -identity "$AGE_ID" -target-db minio_dst >/dev/null
-psql -d minio_dst -v ON_ERROR_STOP=1 -f "$ROOT_DIR/tests/live/postgres-verify.sql" >/dev/null
+verify_snapshot minio_dst
 
 # 7. Fail-closed negative checks:
 #    a) Populated target database must be rejected.
@@ -227,3 +242,103 @@ if DBRAFT_REMOTE="miniobackup:dbraft-minio-test/other-prefix" "$DBRAFT_BIN" back
 fi
 
 echo "PASS: live MinIO S3-compatible TLS backup, ciphertext inspection, recovery-kit, empty-target restore, and fail-closed checks passed"
+
+# Exercise the scheduler against the same real MinIO endpoint using only
+# synthetic data. A second worker process checks history survives restart.
+export DBRAFT_SOURCE=postgres DBRAFT_STATE_DIR="$WORK_DIR/drill-state"
+export DBRAFT_WORKER_TOKEN="$(openssl rand -hex 32)" DBRAFT_MANAGEMENT_TOKEN="$(openssl rand -hex 32)"
+export DBRAFT_SCHEDULE_CRON="" DBRAFT_SCHEDULE_INTERVAL="" DBRAFT_SCHEDULE_TIMEZONE=""
+export DBRAFT_SUPERVISED="" DBRAFT_INTEGRITY_SCAN_CRON="" DBRAFT_INTEGRITY_SCAN_INTERVAL="" DBRAFT_INTEGRITY_SCAN_TIMEZONE=""
+export DBRAFT_RESTORE_DRILL_INTERVAL=5s DBRAFT_RESTORE_DRILL_CRON="" DBRAFT_RESTORE_DRILL_TIMEZONE=""
+export DBRAFT_RESTORE_DRILL_IDENTITY="$AGE_ID"
+export DBRAFT_RESTORE_DRILL_PGHOST="$PGHOST" DBRAFT_RESTORE_DRILL_PGPORT="$PGPORT" DBRAFT_RESTORE_DRILL_PGUSER="$PGUSER"
+export DBRAFT_RESTORE_DRILL_PGPASSFILE="$PGPASSFILE" DBRAFT_RESTORE_DRILL_PGSSLROOTCERT="$PGSSLROOTCERT" DBRAFT_RESTORE_DRILL_PGDATABASE=postgres
+worker_port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+export DBRAFT_LISTEN_ADDR="127.0.0.1:$worker_port"
+worker_origin="http://$DBRAFT_LISTEN_ADDR"
+management=(-fsS --max-time 5 -H "Authorization: Bearer $DBRAFT_MANAGEMENT_TOKEN")
+
+start_drill_worker() {
+  local binary="$1" check="$2"
+  DBRAFT_RESTORE_DRILL_CHECK="$check" "$binary" serve >"$WORK_DIR/drill-worker.log" 2>&1 &
+  worker_pid=$!
+  for _ in {1..40}; do
+    if curl "${management[@]}" "$worker_origin/manage/history" >/dev/null 2>&1; then
+      return
+    fi
+    sleep 0.25
+  done
+  cat "$WORK_DIR/drill-worker.log" >&2
+  return 1
+}
+
+wait_for_drill() {
+  for _ in {1..60}; do
+    curl "${management[@]}" "$worker_origin/manage/restore-drills" >"$WORK_DIR/drill-report.json"
+    if jq -e "$1" "$WORK_DIR/drill-report.json" >/dev/null; then
+      return
+    fi
+    sleep 0.5
+  done
+  cat "$WORK_DIR/drill-report.json" "$WORK_DIR/drill-worker.log" >&2
+  return 1
+}
+
+stop_drill_worker() {
+  kill "$worker_pid"
+  wait "$worker_pid"
+  worker_pid=""
+}
+
+previous_bin="${DBRAFT_PREVIOUS_TEST_BIN:-}"
+check="SELECT count(*) = 3 AND min(label) = 'first-fixture' FROM dbraft_live.records"
+start_drill_worker "${previous_bin:-$DBRAFT_BIN}" "$check"
+curl -fsS --max-time 60 -X POST -H "Authorization: Bearer $DBRAFT_WORKER_TOKEN" \
+  -H 'Idempotency-Key: scheduled-drill-fixture' "$worker_origin/backup" | jq -e '.Status == "succeeded"' >/dev/null
+if [[ -n "$previous_bin" ]]; then
+  stop_drill_worker
+  start_drill_worker "$DBRAFT_BIN" "$check"
+fi
+wait_for_drill '.lastSuccess.backupId == "scheduled-drill-fixture" and .lastSuccess.status == "succeeded" and .lastSuccess.durationMillis > 0'
+curl "${management[@]}" --max-time 30 -X POST "$worker_origin/manage/retention?days=1&minKeep=2" |
+  jq -e '.kept | any(.id == "scheduled-drill-fixture" and (.reasons | index("restore-tested") != null))' >/dev/null
+stop_drill_worker
+[[ "$(psql -XAt -d postgres -c "SELECT count(*) FROM pg_database WHERE datname ~ '^dbraft_drill_'")" == 0 ]]
+
+start_drill_worker "$DBRAFT_BIN" "SELECT count(*) = 999 FROM dbraft_live.records"
+wait_for_drill '.runs[0].status == "failed" and .runs[0].reason == "restore-or-validation-failed" and .lastSuccess.backupId == "scheduled-drill-fixture"'
+curl "${management[@]}" "$worker_origin/manage/alerts" | jq -e '.items | any(.kind == "restore-drill-failed")' >/dev/null
+stop_drill_worker
+[[ "$(psql -XAt -d postgres -c "SELECT count(*) FROM pg_database WHERE datname ~ '^dbraft_drill_'")" == 0 ]]
+verify_snapshot minio_src
+echo "PASS: scheduled TLS restore drill from MinIO, post-restore data validation, cleanup, history across restarts, and failure alert"
+
+if [[ -n "$previous_bin" ]]; then
+  start_drill_worker "$previous_bin" ""
+  curl "${management[@]}" "$worker_origin/manage/history" |
+    jq -e 'length == 1 and .[0].ID == "scheduled-drill-fixture" and .[0].Status == "succeeded"' >/dev/null
+  curl "${management[@]}" --max-time 30 -X POST "$worker_origin/manage/recovery?id=scheduled-drill-fixture" |
+    jq -e '.verified == true' >/dev/null
+  psql -X -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE minio_rollback' >/dev/null
+  "$previous_bin" restore -id scheduled-drill-fixture -identity "$AGE_ID" -target-db minio_rollback >/dev/null
+  verify_snapshot minio_rollback
+  echo "PASS: previous worker produced a backup, upgraded worker ran both drills, and rolled-back worker verified and restored the original backup"
+  stop_drill_worker
+fi
+
+# Recover an independently retained encrypted copy with the source worker and
+# object store stopped. Supply only the recovery key and target connection.
+docker stop "$MINIO_CONTAINER" >/dev/null
+archive_digest="$(jq -er '.SHA256' "$WORK_DIR/manifest.age.json")"
+[[ "$(wc -c <"$WORK_DIR/offline.age")" -eq "$(jq -er '.Bytes' "$WORK_DIR/manifest.age.json")" ]]
+printf '%s  %s\n' "$archive_digest" "$WORK_DIR/offline.age" | sha256sum --check --status
+psql -X -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE minio_offline' >/dev/null
+(
+  umask 077
+  env -i PATH="$PATH" age --decrypt --identity "$AGE_ID" "$WORK_DIR/offline.age" >"$WORK_DIR/offline.dump"
+  env -i PATH="$PATH" PGHOST="$PGHOST" PGPORT="$PGPORT" PGUSER="$PGUSER" PGPASSFILE="$PGPASSFILE" \
+    PGSSLMODE=verify-full PGSSLROOTCERT="$PGSSLROOTCERT" pg_restore --exit-on-error --single-transaction \
+    --no-owner --no-privileges --dbname=minio_offline "$WORK_DIR/offline.dump"
+)
+verify_snapshot minio_offline
+echo "PASS: independent encrypted copy restored with native tools while MinIO and the worker were offline"

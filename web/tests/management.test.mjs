@@ -68,6 +68,11 @@ test("authenticated management API scopes policies, histories, recovery and sche
           return send(res, 200, db === "alpha"
             ? {available: true, report: {scannedAt: "2026-01-01T00:00:00Z", scanned: 1, healthy: [], issues: [{backupId: "alpha", kind: "checksum-mismatch"}]}}
             : {available: false, report: null});
+        case "/manage/restore-drills": {
+          const run = {slot: "2026-01-01T02:00:00Z", finished: "2026-01-01T02:00:03Z", backupId: "alpha",
+            recoveryPoint: "2026-01-01T01:00:00Z", recoveryPointAgeSeconds: 3600, durationMillis: 3000, status: "succeeded"};
+          return send(res, 200, db === "alpha" ? {runs: [run], lastSuccess: run} : {runs: [], lastSuccess: null});
+        }
         case "/manage/integrity/scan":
           assert.equal(req.method, "POST");
           assert.equal(searchParams.get("limit"), "100");
@@ -408,6 +413,9 @@ server.listen(0, '127.0.0.1', () => console.log('127.0.0.1:' + server.address().
 
   const recovery = "/api/recovery?database=alpha";
   assert.deepEqual((await expect(recovery, 200)).items, ["alpha"]);
+  assert.equal((await expect(recovery + "&view=drills", 200)).lastSuccess.backupId, "alpha");
+  assert.deepEqual(await expect("/api/recovery?database=beta&view=drills", 200), {runs: [], lastSuccess: null});
+  assert.equal((await call(recovery + "&view=drills", undefined, {noAuth: true})).status, 401);
   await expect(recovery, 403, {action: "verify", id: "alpha"}, {origin: "https://foreign.invalid"});
   await expect(recovery, 400, {action: "verify", id: "../beta"});
   await expect(recovery, 422, {action: "verify", id: "beta"});
@@ -485,6 +493,11 @@ server.listen(0, '127.0.0.1', () => console.log('127.0.0.1:' + server.address().
         if (view === "Connections") {
           const cols = await page.locator(".provider-catalog").evaluate(el => getComputedStyle(el).gridTemplateColumns.trim().split(/\s+/).length);
           assert.equal(cols, 4, "Connections provider grid should cap at 4 columns on desktop");
+        }
+        if (view === "Recovery") {
+          const drills = page.getByRole("region", {name: "Restore drills"});
+          await drills.getByText("Last successful restore drill").waitFor();
+          await drills.getByText("alpha", {exact: true}).waitFor();
         }
       }
       await page.getByRole("link", {name: "Overview", exact: true}).click();
@@ -592,6 +605,7 @@ server.listen(0, '127.0.0.1', () => console.log('127.0.0.1:' + server.address().
     const folderURL = "/api/connections/storage/folder?database=" + saved.id;
     assert.equal((await call(folderURL, undefined, {noAuth: true})).status, 401);
     assert.deepEqual(await expect(folderURL, 200), {url: "https://drive.google.com/drive/folders/fixture-drive-folder-id"});
+    assert.deepEqual(await expect("/api/recovery?view=drills&database=" + saved.id, 200), {runs: [], lastSuccess: null});
     assert.deepEqual(await expect("/api/connections/storage/folder?database=alpha", 200), {url: null});
     const run = await fetch(`${origin}/api/backup?id=managed-test&database=${saved.id}`, {
       method: "POST", headers: {Authorization: auth, Origin: origin, "x-backup-action": "run"},
