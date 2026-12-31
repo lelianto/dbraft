@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Added opt-in scheduled restore drills for standalone PostgreSQL and SQLite workers. The Recovery dashboard shows backup age, drill duration, and recent results. Retention protects the last successfully restored backup.
+- Added opt-in scheduled restore drills for standalone PostgreSQL and SQLite workers. Overview and Recovery show the latest result, backup age, and drill duration. Optional RPO and RTO objectives raise alerts, and failed drills record a non-sensitive reason. PostgreSQL drills refuse to run on the source instance. Retention protects the last successfully restored backup.
 - Added Context Timeline for local Codex and Claude Code sessions. Browse Git-linked checkpoints and local test results, or use read-only MCP to prepare a handoff. [Context Timeline setup](https://github.com/lelianto/dbraft/blob/main/docs/context-quickstart.md)
 
 ## v0.6.0 (2026-12-26)

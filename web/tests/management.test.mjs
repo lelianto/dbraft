@@ -479,6 +479,8 @@ server.listen(0, '127.0.0.1', () => console.log('127.0.0.1:' + server.address().
       await storage.getByText("fixture-drive:backups/alpha", {exact: true}).waitFor();
       await storage.getByText("42 MB", {exact: true}).waitFor();
       await storage.getByText("Provider quota: 10 GB used of 100 GB", {exact: true}).waitFor();
+      const drillMetric = page.getByRole("group", {name: "Restore drill"});
+      await drillMetric.getByText("Passed · backup age 1h 0m · duration 3s", {exact: true}).waitFor();
       const bounds = async (heading) => {
         const panel = page.locator("main .panel").filter({has: page.getByRole("heading", {name: heading, exact: true})});
         await panel.waitFor();
@@ -503,6 +505,7 @@ server.listen(0, '127.0.0.1', () => console.log('127.0.0.1:' + server.address().
       await page.getByRole("link", {name: "Overview", exact: true}).click();
       await choose("database-choice", "beta · postgres");
       await storage.getByText("Local storage", {exact: true}).waitFor();
+      await drillMetric.getByText("No restore drill recorded", {exact: true}).waitFor();
       await storage.getByText("0 B", {exact: true}).waitFor();
       await storage.getByText("Provider quota unavailable", {exact: true}).waitFor();
       await choose("database-choice", "alpha · postgres");

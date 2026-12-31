@@ -24,6 +24,7 @@ fi
 
 MINIO_CONTAINER="dbraft-minio-live-$$"
 PG_DATA="$WORK_DIR/pgdata"
+DRILL_DATA="$WORK_DIR/drilldata"
 worker_pid=""
 
 cleanup() {
@@ -31,16 +32,18 @@ cleanup() {
     kill "$worker_pid" 2>/dev/null || true
     wait "$worker_pid" 2>/dev/null || true
   fi
-  if [ -d "$PG_DATA" ]; then
-    su -s /bin/sh postgres -c "$PG_BIN/pg_ctl -D '$PG_DATA' -m immediate stop" >/dev/null 2>&1 || true
-  fi
+  for data in "$PG_DATA" "$DRILL_DATA"; do
+    if [ -d "$data" ]; then
+      su -s /bin/sh postgres -c "$PG_BIN/pg_ctl -D '$data' -m immediate stop" >/dev/null 2>&1 || true
+    fi
+  done
   docker rm -f "$MINIO_CONTAINER" >/dev/null 2>&1 || true
   rm -rf "$WORK_DIR"
 }
 trap cleanup EXIT
 
 chmod 755 "$WORK_DIR"
-mkdir -p "$WORK_DIR/tls/CAs" "$WORK_DIR/pgcerts" "$PG_DATA"
+mkdir -p "$WORK_DIR/tls/CAs" "$WORK_DIR/pgcerts" "$PG_DATA" "$DRILL_DATA"
 chmod 755 "$WORK_DIR/tls" "$WORK_DIR/tls/CAs" "$WORK_DIR/pgcerts"
 
 # 1. Generate TLS CA and server cert for MinIO (127.0.0.1) + PostgreSQL (127.0.0.1).
@@ -124,28 +127,35 @@ docker run --rm --network host \
     mc --config-dir /tmp/mc-cfg admin policy attach localminio dbraft-prefix-only --user '${APP_ACCESS_KEY}' >/dev/null
   "
 
-# 4. Start disposable TLS PostgreSQL instance with source + empty target databases.
+# 4. Start disposable TLS PostgreSQL instances: one with source + empty target
+# databases, and a separate one for scheduled restore drills.
 PG_PORT="${DBRAFT_MINIO_PG_PORT:-15439}"
+DRILL_PORT="${DBRAFT_MINIO_DRILL_PG_PORT:-15440}"
 PG_PASS="$(openssl rand -hex 16)"
 printf '%s\n' "$PG_PASS" > "$WORK_DIR/pgpw"
 chmod 644 "$WORK_DIR/pgpw"
 mkdir -p "$WORK_DIR/pgrun"
-chown -R postgres:postgres "$PG_DATA" "$WORK_DIR/pgcerts" "$WORK_DIR/pgrun"
-su -s /bin/sh postgres -c "$PG_BIN/initdb -D '$PG_DATA' -U postgres --auth=scram-sha-256 --pwfile='$WORK_DIR/pgpw'" >/dev/null
-cat > "$PG_DATA/postgresql.auto.conf" <<EOF
+chown -R postgres:postgres "$PG_DATA" "$DRILL_DATA" "$WORK_DIR/pgcerts" "$WORK_DIR/pgrun"
+start_postgres() {
+  local data="$1" port="$2"
+  su -s /bin/sh postgres -c "$PG_BIN/initdb -D '$data' -U postgres --auth=scram-sha-256 --pwfile='$WORK_DIR/pgpw'" >/dev/null
+  cat > "$data/postgresql.auto.conf" <<EOF
 listen_addresses = '127.0.0.1'
-port = ${PG_PORT}
+port = ${port}
 ssl = on
 ssl_cert_file = '${WORK_DIR}/pgcerts/server.crt'
 ssl_key_file = '${WORK_DIR}/pgcerts/server.key'
 unix_socket_directories = '${WORK_DIR}/pgrun'
 EOF
-chown postgres:postgres "$PG_DATA/postgresql.auto.conf"
-su -s /bin/sh postgres -c "$PG_BIN/pg_ctl -D '$PG_DATA' -l '$WORK_DIR/pgrun/pg.log' start" >/dev/null
+  chown postgres:postgres "$data/postgresql.auto.conf"
+  su -s /bin/sh postgres -c "$PG_BIN/pg_ctl -D '$data' -l '$WORK_DIR/pgrun/pg-$port.log' start" >/dev/null
+}
+start_postgres "$PG_DATA" "$PG_PORT"
+start_postgres "$DRILL_DATA" "$DRILL_PORT"
 
 export PGHOST=127.0.0.1 PGPORT="$PG_PORT" PGUSER=postgres
 export PGPASSFILE="$WORK_DIR/pgpass"
-printf '127.0.0.1:%s:*:postgres:%s\n' "$PG_PORT" "$PG_PASS" > "$PGPASSFILE"
+printf '127.0.0.1:%s:*:postgres:%s\n' "$PG_PORT" "$PG_PASS" "$DRILL_PORT" "$PG_PASS" > "$PGPASSFILE"
 chmod 600 "$PGPASSFILE"
 unset PGPASSWORD
 export PGSSLMODE=verify-full PGSSLROOTCERT="$WORK_DIR/ca.crt"
@@ -251,7 +261,7 @@ export DBRAFT_SCHEDULE_CRON="" DBRAFT_SCHEDULE_INTERVAL="" DBRAFT_SCHEDULE_TIMEZ
 export DBRAFT_SUPERVISED="" DBRAFT_INTEGRITY_SCAN_CRON="" DBRAFT_INTEGRITY_SCAN_INTERVAL="" DBRAFT_INTEGRITY_SCAN_TIMEZONE=""
 export DBRAFT_RESTORE_DRILL_INTERVAL=5s DBRAFT_RESTORE_DRILL_CRON="" DBRAFT_RESTORE_DRILL_TIMEZONE=""
 export DBRAFT_RESTORE_DRILL_IDENTITY="$AGE_ID"
-export DBRAFT_RESTORE_DRILL_PGHOST="$PGHOST" DBRAFT_RESTORE_DRILL_PGPORT="$PGPORT" DBRAFT_RESTORE_DRILL_PGUSER="$PGUSER"
+export DBRAFT_RESTORE_DRILL_PGHOST="$PGHOST" DBRAFT_RESTORE_DRILL_PGPORT="$DRILL_PORT" DBRAFT_RESTORE_DRILL_PGUSER="$PGUSER"
 export DBRAFT_RESTORE_DRILL_PGPASSFILE="$PGPASSFILE" DBRAFT_RESTORE_DRILL_PGSSLROOTCERT="$PGSSLROOTCERT" DBRAFT_RESTORE_DRILL_PGDATABASE=postgres
 worker_port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 export DBRAFT_LISTEN_ADDR="127.0.0.1:$worker_port"
@@ -290,6 +300,10 @@ stop_drill_worker() {
   worker_pid=""
 }
 
+drill_databases() {
+  psql -XAt -p "$DRILL_PORT" -d postgres -c "SELECT count(*) FROM pg_database WHERE datname ~ '^dbraft_drill_'"
+}
+
 previous_bin="${DBRAFT_PREVIOUS_TEST_BIN:-}"
 check="SELECT count(*) = 3 AND min(label) = 'first-fixture' FROM dbraft_live.records"
 start_drill_worker "${previous_bin:-$DBRAFT_BIN}" "$check"
@@ -303,15 +317,36 @@ wait_for_drill '.lastSuccess.backupId == "scheduled-drill-fixture" and .lastSucc
 curl "${management[@]}" --max-time 30 -X POST "$worker_origin/manage/retention?days=1&minKeep=2" |
   jq -e '.kept | any(.id == "scheduled-drill-fixture" and (.reasons | index("restore-tested") != null))' >/dev/null
 stop_drill_worker
-[[ "$(psql -XAt -d postgres -c "SELECT count(*) FROM pg_database WHERE datname ~ '^dbraft_drill_'")" == 0 ]]
+[[ "$(drill_databases)" == 0 ]]
 
 start_drill_worker "$DBRAFT_BIN" "SELECT count(*) = 999 FROM dbraft_live.records"
-wait_for_drill '.runs[0].status == "failed" and .runs[0].reason == "restore-or-validation-failed" and .lastSuccess.backupId == "scheduled-drill-fixture"'
+wait_for_drill '.runs[0].status == "failed" and .runs[0].reason == "validation-failed" and .lastSuccess.backupId == "scheduled-drill-fixture"'
 curl "${management[@]}" "$worker_origin/manage/alerts" | jq -e '.items | any(.kind == "restore-drill-failed")' >/dev/null
 stop_drill_worker
-[[ "$(psql -XAt -d postgres -c "SELECT count(*) FROM pg_database WHERE datname ~ '^dbraft_drill_'")" == 0 ]]
+[[ "$(drill_databases)" == 0 ]]
 verify_snapshot minio_src
-echo "PASS: scheduled TLS restore drill from MinIO, post-restore data validation, cleanup, history across restarts, and failure alert"
+
+# The worker must refuse to run drills on the instance it backs up.
+if DBRAFT_RESTORE_DRILL_PGPORT="$PGPORT" DBRAFT_RESTORE_DRILL_CHECK="$check" \
+    timeout 10 "$DBRAFT_BIN" serve >"$WORK_DIR/drill-worker.log" 2>&1; then
+  echo "worker accepted the source instance as a drill target" >&2
+  exit 1
+fi
+grep -Fq "separate from the backup source" "$WORK_DIR/drill-worker.log"
+
+# Stopping the worker during validation must still remove the restored data,
+# although the server keeps running the query after its client is gone.
+start_drill_worker "$DBRAFT_BIN" "SELECT count(*) > 0 FROM generate_series(1, 100000000000)"
+validating=""
+for _ in {1..60}; do
+  validating="$(psql -XAt -p "$DRILL_PORT" -d postgres -c "SELECT count(*) FROM pg_stat_activity WHERE datname ~ '^dbraft_drill_' AND state = 'active' AND query LIKE '%generate_series%'")"
+  [[ "$validating" == 0 ]] || break
+  sleep 0.5
+done
+[[ "$validating" != 0 ]]
+stop_drill_worker
+[[ "$(drill_databases)" == 0 ]]
+echo "PASS: scheduled TLS restore drill from MinIO, post-restore data validation, cleanup including cancellation, source-instance refusal, history across restarts, and failure alert"
 
 if [[ -n "$previous_bin" ]]; then
   start_drill_worker "$previous_bin" ""

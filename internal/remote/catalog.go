@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os/exec"
@@ -18,6 +19,18 @@ import (
 
 var backupID = regexp.MustCompile("^[A-Za-z0-9_-]{1,100}$")
 var ErrUnverified = errors.New("backup could not be verified")
+
+// ErrStorageUnavailable reports that a manifest could not be read from storage.
+// It is always joined with ErrUnverified, so callers that only need to know
+// whether a backup is verified can keep checking that error.
+var ErrStorageUnavailable = errors.New("backup storage unavailable")
+
+func manifestReadError(err error) error {
+	if errors.Is(err, storage.ErrNotFound) {
+		return ErrUnverified
+	}
+	return fmt.Errorf("%w: %w", ErrUnverified, ErrStorageUnavailable)
+}
 
 type Catalog struct {
 	Destination string
@@ -135,6 +148,8 @@ func (c Catalog) Restore(ctx context.Context, id, identity, dest string) (backup
 }
 
 // RestoreBounded authenticates the archive and bounds ciphertext and decoded data.
+// When decryption fails, it reads the rest of the bounded download to report
+// whether the ciphertext still matches its manifest.
 func (c Catalog) RestoreBounded(ctx context.Context, id, identity, dest string, maxBytes int64) (backup.Result, error) {
 	if identity == "" || dest == "" || maxBytes <= 0 {
 		return backup.Result{}, errors.New("identity, output and a positive size limit required")
@@ -144,9 +159,9 @@ func (c Catalog) RestoreBounded(ctx context.Context, id, identity, dest string, 
 		return backup.Result{}, err
 	}
 	if m.Bytes > maxBytes {
-		return backup.Result{}, errors.New("archive exceeds ciphertext size limit")
+		return backup.Result{}, fmt.Errorf("%w: ciphertext", ErrArchiveTooLarge)
 	}
-	return backup.Run(ctx, boundedArchive{recoverySource(m, identity), maxBytes}, dest)
+	return backup.Run(ctx, boundedArchive{recoverySource(m, identity, true), maxBytes}, dest)
 }
 
 type boundedArchive struct {
@@ -165,7 +180,7 @@ type archiveLimit struct {
 
 func (w *archiveLimit) Write(data []byte) (int, error) {
 	if int64(len(data)) > w.remaining {
-		return 0, errors.New("archive exceeds decoded size limit")
+		return 0, fmt.Errorf("%w: decoded data", ErrArchiveTooLarge)
 	}
 	n, err := w.writer.Write(data)
 	w.remaining -= int64(n)
@@ -191,11 +206,14 @@ func (c Catalog) authenticatedManifest(ctx context.Context, id string) (Manifest
 	}
 	reader, err := backend.Get(ctx, key+".json")
 	if err != nil {
-		return Manifest{}, ErrUnverified
+		return Manifest{}, manifestReadError(err)
 	}
 	defer reader.Close()
 	raw, err := io.ReadAll(io.LimitReader(reader, storage.MaxManifestBytes+1))
-	if err != nil || len(raw) > storage.MaxManifestBytes {
+	if err != nil {
+		return Manifest{}, manifestReadError(err)
+	}
+	if len(raw) > storage.MaxManifestBytes {
 		return Manifest{}, ErrUnverified
 	}
 	var m Manifest

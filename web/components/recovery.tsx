@@ -9,18 +9,7 @@ import {DriveFolderLink} from "./drive-folder-link";
 import {DashboardEmptyState} from "./dashboard-empty-state";
 import {dashboardRequest, databaseURL, primaryButton, secondaryButton} from "../lib/dashboard-client";
 
-type DrillRun = {
-  slot: string;
-  finished: string;
-  status: "running" | "succeeded" | "failed" | "missed";
-  reason?: string;
-  backupId?: string;
-  recoveryPoint?: string;
-  recoveryPointAgeSeconds: number;
-  durationMillis: number;
-};
-
-type DrillHistory = {runs: DrillRun[]; lastSuccess: DrillRun | null};
+import {formatSeconds, type DrillHistory} from "../lib/restore-drills";
 
 export function Recovery({database, initialID = ""}: {database: string; initialID?: string}) {
   const url = databaseURL("/api/recovery", database);
@@ -151,8 +140,12 @@ export function Recovery({database, initialID = ""}: {database: string; initialI
         <div><dt>Last successful restore drill</dt><dd>{new Date(lastDrill.finished).toLocaleString()}</dd></div>
         <div><dt>Verified backup</dt><dd className="break-all">{lastDrill.backupId}</dd></div>
         <div><dt>Backup started</dt><dd>{lastDrill.recoveryPoint && new Date(lastDrill.recoveryPoint).toLocaleString()}</dd></div>
-        <div><dt>Backup age at drill</dt><dd>{lastDrill.recoveryPointAgeSeconds.toLocaleString()} s</dd></div>
-        <div><dt>Drill duration</dt><dd>{(lastDrill.durationMillis / 1000).toLocaleString()} s</dd></div>
+        <div><dt>Backup age at drill</dt><dd>{formatSeconds(lastDrill.recoveryPointAgeSeconds)}
+          {!!lastDrill.recoveryPointObjectiveSeconds && <> · RPO {formatSeconds(lastDrill.recoveryPointObjectiveSeconds)}
+            {lastDrill.exceeded?.includes("rpo") && " exceeded"}</>}</dd></div>
+        <div><dt>Drill duration</dt><dd>{formatSeconds(lastDrill.durationMillis / 1000)}
+          {!!lastDrill.recoveryTimeObjectiveMillis && <> · RTO {formatSeconds(lastDrill.recoveryTimeObjectiveMillis / 1000)}
+            {lastDrill.exceeded?.includes("rto") && " exceeded"}</>}</dd></div>
       </dl> : <p className="text-sm">No successful restore drill recorded.</p>}
       <details>
         <summary>Recent drill results</summary>

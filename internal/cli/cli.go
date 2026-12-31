@@ -415,8 +415,10 @@ func serve() error {
 		select {
 		case <-ctx.Done():
 		case <-done:
-			drill.schedule.Run(ctx, func(at time.Time) {
-				if err := w.RunRestoreDrill(at, drill.run); err != nil {
+			// Backup and drill intervals start together. Anchor drills slightly
+			// later so a backup due at the same moment takes the worker first.
+			drill.schedule.RunFrom(ctx, time.Now().Add(time.Second), func(at time.Time) {
+				if err := w.RunRestoreDrill(at, drill.objectives, drill.run); err != nil {
 					slog.Error("Could not record scheduled restore drill", "slot", at.UTC())
 				}
 			})
