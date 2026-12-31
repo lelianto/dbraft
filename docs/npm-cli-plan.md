@@ -23,7 +23,7 @@ npm pack --ignore-scripts "$stage/cli"
 node --test npm/cli.test.mjs
 ```
 
-The test creates tarballs for the launcher and platform binary, installs both in an empty project with `--offline --ignore-scripts`, then uses `node_modules/.bin/dbraft` to create a checkpoint and call MCP. The platform build produces SHA-256 checksums for release verification. The launcher package carries `llms.txt` and a candidate `server.json` with the same version. To use the published prerelease, run `npm install --save-dev --save-exact @dbraft/cli@0.7.0-rc.3`.
+The test creates tarballs for the launcher and platform binary, installs both in an empty project with `--offline --ignore-scripts`, then uses `node_modules/.bin/dbraft` to create a checkpoint and call MCP. The platform build produces SHA-256 checksums for release verification. The launcher package carries `llms.txt` and a candidate `server.json` with the same version. To use the published prerelease, run `npm install --save-dev --save-exact @dbraft/cli@0.7.0-rc.4`.
 
 ## Discovery for coding agents
 
