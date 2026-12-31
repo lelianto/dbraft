@@ -3,7 +3,7 @@
   "name": "io.github.lelianto/dbraft-context",
   "title": "DBRaft Context Timeline",
   "description": "Read saved coding-agent checkpoints and handoff evidence through scoped local stdio.",
-  "version": "0.7.0-rc.1",
+  "version": "0.7.0-rc.3",
   "websiteUrl": "https://github.com/lelianto/dbraft/blob/main/docs/context-quickstart.md#mcp-baca-saja",
   "repository": {
     "url": "https://github.com/lelianto/dbraft",
@@ -32,7 +32,7 @@
     {
       "registryType": "npm",
       "identifier": "@dbraft/cli",
-      "version": "0.7.0-rc.1",
+      "version": "0.7.0-rc.3",
       "transport": {
         "type": "stdio"
       },
