@@ -18,6 +18,8 @@ Run `dbraft context run -project PROJECT_ID -task TASK_ID -- go test ./...` to s
 
 ## Coding agents and npm
 
+The npm prerelease can be installed with `npm install --save-dev --save-exact @dbraft/cli@0.7.0-rc.1`.
+
 - [Context Timeline, handoff, and MCP quickstart](https://github.com/lelianto/dbraft/blob/main/docs/context-quickstart.md)
 - [Context Timeline overview and dashboard preview](https://dbraft.com/#local-agents)
 - [Context Timeline design](https://github.com/lelianto/dbraft/blob/main/docs/coding-agent-context-timeline.md)
