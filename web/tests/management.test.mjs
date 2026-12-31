@@ -509,7 +509,7 @@ server.listen(0, '127.0.0.1', () => console.log('127.0.0.1:' + server.address().
       await storage.getByText("0 B", {exact: true}).waitFor();
       await storage.getByText("Provider quota unavailable", {exact: true}).waitFor();
       await choose("database-choice", "alpha · postgres");
-      await page.getByRole("link", {name: "Schedules"}).click();
+      await page.getByRole("link", {name: "Schedules", exact: true}).click();
       const schedulesPanel = await bounds("SendMQ schedules");
       assert.equal(schedulesPanel.x, overview.x);
       assert.equal(schedulesPanel.width, overview.width);
@@ -531,7 +531,7 @@ server.listen(0, '127.0.0.1', () => console.log('127.0.0.1:' + server.address().
 
       await choose("database-choice", "beta · postgres");
       await choose("schedule-choice", /active.*beta/);
-      await page.getByRole("link", {name: "Recovery"}).click();
+      await page.getByRole("link", {name: "Recovery", exact: true}).click();
       await choose("recovery-backup", "beta");
       await page.getByRole("button", {name: "Verify backup"}).click();
       await page.getByRole("button", {name: "Download manifest"}).waitFor();
