@@ -285,7 +285,7 @@ export default function Dashboard({googleSignOut = false, personalWorkspace = fa
         </div>
       </div>
     </aside>
-    {menuOpen && <div className="menu-backdrop" aria-hidden="true" onClick={closeMenu}/>}
+    <div className="menu-backdrop" aria-hidden="true" onClick={closeMenu}/>
 
     <div className="dashboard-body" inert={menuOpen}>
       <header className="dashboard-topbar">
