@@ -9,6 +9,8 @@ import {DriveFolderLink} from "./drive-folder-link";
 import {DashboardEmptyState} from "./dashboard-empty-state";
 import {dashboardRequest, databaseURL, primaryButton, secondaryButton} from "../lib/dashboard-client";
 
+import {formatSeconds, type DrillHistory} from "../lib/restore-drills";
+
 export function Recovery({database, initialID = ""}: {database: string; initialID?: string}) {
   const url = databaseURL("/api/recovery", database);
   const [items, setItems] = useState<string[]>();
@@ -17,8 +19,13 @@ export function Recovery({database, initialID = ""}: {database: string; initialI
   const [directLink, setDirectLink] = useState<{url: string; artifact: "manifest" | "encrypted-archive"; expiresAt: string; maxDownloads: number}>();
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
+  const [drillResult, setDrillResult] = useState<{url: string; history?: DrillHistory}>();
 
   const load = useCallback(async () => {
+    void dashboardRequest<DrillHistory>(url + "&view=drills").then(
+      history => setDrillResult({url, history}),
+      () => setDrillResult({url}),
+    );
     setBusy("Loading backup inventory…");
     setMessage("");
     setManifest(undefined);
@@ -113,6 +120,8 @@ export function Recovery({database, initialID = ""}: {database: string; initialI
     }
   }
 
+  const drillHistory = drillResult?.url === url ? drillResult.history : undefined;
+  const lastDrill = drillHistory?.lastSuccess;
   return <Card className="space-y-5">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
@@ -124,6 +133,30 @@ export function Recovery({database, initialID = ""}: {database: string; initialI
         <button className={secondaryButton} onClick={load} disabled={!!busy}><RefreshCw size={15} aria-hidden="true"/>Refresh backups</button>
       </div>
     </div>
+    {drillResult?.url === url && !drillHistory && <p className="text-sm text-raft-muted">Restore drill history is unavailable.</p>}
+    {!!drillHistory?.runs.length && <section className="space-y-2" aria-label="Restore drills">
+      <h3 className="font-semibold">Restore drills</h3>
+      {lastDrill ? <dl className="grid gap-2 text-sm sm:grid-cols-2">
+        <div><dt>Last successful restore drill</dt><dd>{new Date(lastDrill.finished).toLocaleString()}</dd></div>
+        <div><dt>Verified backup</dt><dd className="break-all">{lastDrill.backupId}</dd></div>
+        <div><dt>Backup started</dt><dd>{lastDrill.recoveryPoint && new Date(lastDrill.recoveryPoint).toLocaleString()}</dd></div>
+        <div><dt>Backup age at drill</dt><dd>{formatSeconds(lastDrill.recoveryPointAgeSeconds)}
+          {!!lastDrill.recoveryPointObjectiveSeconds && <> · RPO {formatSeconds(lastDrill.recoveryPointObjectiveSeconds)}
+            {lastDrill.exceeded?.includes("rpo") && " exceeded"}</>}</dd></div>
+        <div><dt>Drill duration</dt><dd>{formatSeconds(lastDrill.durationMillis / 1000)}
+          {!!lastDrill.recoveryTimeObjectiveMillis && <> · RTO {formatSeconds(lastDrill.recoveryTimeObjectiveMillis / 1000)}
+            {lastDrill.exceeded?.includes("rto") && " exceeded"}</>}</dd></div>
+      </dl> : <p className="text-sm">No successful restore drill recorded.</p>}
+      <details>
+        <summary>Recent drill results</summary>
+        <ul className="mt-2 space-y-2 text-sm">
+          {drillHistory.runs.map(run => <li key={run.slot}>
+            {new Date(run.slot).toLocaleString()} · {run.status}{run.backupId && <> · {run.backupId}</>}
+            {run.reason && <> · {run.reason.replaceAll("-", " ")}</>}
+          </li>)}
+        </ul>
+      </details>
+    </section>}
     {items && (items.length ? <div className="flex flex-wrap items-end gap-3">
       <div className="grid w-full min-w-0 max-w-sm gap-1.5">
         <label htmlFor="recovery-backup">Backup ID</label>

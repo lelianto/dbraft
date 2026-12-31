@@ -23,7 +23,7 @@ A release may not be tagged GA while any mandatory gate below is unchecked. A pr
 - [ ] No silent backup failures. Evidence: worker records, failure events, alerts, and fail-closed upload checks; see [worker.md](worker.md).
 - [ ] Corrupted archives are always rejected. Evidence: signature verification, SHA-256 read-back, integrity scan tests (`TestScanReportsIntegrityIssues`), and restore negative tests.
 - [ ] Populated-target restore is rejected per policy. Evidence: PostgreSQL and MongoDB restore drills and dashboard restore tests.
-- [ ] Offline disaster recovery succeeds. Evidence: `dbraft restore-archive -id ...` and `dbraft recovery-kit` flows in [recovery.md](recovery.md).
+- [ ] Offline disaster recovery succeeds. Evidence: the [local MinIO test](validation.md#uji-live-otomatis) restores a separate ciphertext copy with native tools while the worker and object store are offline. Qualification on a replacement host remains open. See [recovery instructions](recovery.md).
 
 ### Security
 
@@ -32,12 +32,12 @@ A release may not be tagged GA while any mandatory gate below is unchecked. A pr
 - [ ] No credential leakage in logs, errors, or artifacts. Evidence: redaction tests in Go and web suites, audit log tests, and workspace isolation audit.
 - [ ] TLS verification is enforced. Evidence: PostgreSQL/MySQL TLS drills and wrong-CA negative tests.
 - [ ] Encryption and key rotation are tested. Evidence: age ciphertext checks, manifest keyring tests, and [key-rotation.md](key-rotation.md).
-- [ ] Retention cannot delete the last recoverable backup. Evidence: retention planner requires `minKeep >= 2`, dry-run preview, explicit `DELETE` confirmation, unverified-backup protection, and worker busy/drain guards.
+- [ ] Retention cannot delete the last recoverable backup. Evidence: retention requires `minKeep >= 2`, dry-run preview, explicit `DELETE` confirmation, unverified-backup protection, and worker busy/drain guards. A worker with successful drill history protects the backup from the last successful drill.
 
 ### Operations
 
 - [ ] Fresh Docker Compose install succeeds. Evidence: `tests/container-smoke.sh` and [docker-quickstart.md](docker-quickstart.md).
-- [ ] Upgrade and rollback are tested. Evidence: upgrade/rollback procedure and state migration tests; see [installation.md](installation.md) and [configuration.md](configuration.md).
+- [ ] Upgrade and rollback are tested. Evidence: the [local MinIO worker drill](validation.md#uji-live-otomatis) exercised state reuse and restoring the same encrypted backup before and after rollback. Qualification of the complete deployment remains open. See [installation](installation.md).
 - [ ] Worker restart and recovery are tested. Evidence: worker restart reconciliation tests and [worker.md](worker.md).
 - [ ] Failure notifications work. Evidence: external webhook tests and live alert evidence. SMTP and additional notification adapters remain tracked in open issues.
 - [ ] Storage failures and network interruptions are tested. Evidence: MinIO S3-compatible live test, storage failure tests, and integrity scan detection tests.

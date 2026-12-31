@@ -130,4 +130,37 @@ live_gzip_roundtrip sqlite "gzip.sqlite"
 [[ "$(sqlite3 -batch -bail -noheader "$live_gzip_archive" <"$script_dir/sqlite-verify.sql")" == "$source_state" ]] \
   || live_die "restored gzip SQLite data differs from the source fixture"
 
+# Reuse the successful worker record and its encrypted archive. The standalone
+# scheduler must validate the recovered database and report that backup ID.
+live_require_tools python3
+drill_port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+drill_token="$(openssl rand -hex 32)"
+DBRAFT_SOURCE=sqlite DBRAFT_STATE_DIR="$live_dir/worker-$worker_id-state" DBRAFT_SUPERVISED="" \
+  DBRAFT_LISTEN_ADDR="127.0.0.1:$drill_port" DBRAFT_WORKER_TOKEN="$(openssl rand -hex 32)" DBRAFT_MANAGEMENT_TOKEN="$drill_token" \
+  DBRAFT_SCHEDULE_CRON="" DBRAFT_SCHEDULE_INTERVAL="" DBRAFT_SCHEDULE_TIMEZONE="" \
+  DBRAFT_RESTORE_DRILL_CRON="" DBRAFT_RESTORE_DRILL_INTERVAL=3s DBRAFT_RESTORE_DRILL_TIMEZONE="" \
+  DBRAFT_RESTORE_DRILL_IDENTITY="$DBRAFT_AGE_IDENTITY" \
+  DBRAFT_RESTORE_DRILL_CHECK='SELECT count(*) = 3 FROM dbraft_live_records' \
+  "$DBRAFT_TEST_BIN" serve >"$live_dir/sqlite-drill.log" 2>&1 &
+live_worker_pid=$!
+drill_verified=""
+for _ in {1..60}; do
+  if curl -fsS --max-time 5 -H "Authorization: Bearer $drill_token" \
+      "http://127.0.0.1:$drill_port/manage/restore-drills" 2>/dev/null |
+      jq -e --arg id "$worker_id" '.lastSuccess.backupId == $id and .lastSuccess.status == "succeeded"' >/dev/null; then
+    drill_verified=1
+    break
+  fi
+  kill -0 "$live_worker_pid" 2>/dev/null || break
+  sleep 0.5
+done
+if [[ -z "$drill_verified" ]]; then
+  cat "$live_dir/sqlite-drill.log" >&2
+  live_die "scheduled SQLite restore drill failed"
+fi
+kill "$live_worker_pid"
+wait "$live_worker_pid"
+live_worker_pid=""
+live_info "Scheduled encrypted SQLite restore drill passed"
+
 live_print_summary "$provider_label"

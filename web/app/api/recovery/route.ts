@@ -18,6 +18,13 @@ export const dynamic = "force-dynamic";
 async function getWorkspace(req: NextRequest) {
   try {
     const db = databaseFor(req.nextUrl.searchParams.get("database"));
+    if (req.nextUrl.searchParams.get("view") === "drills") {
+      if (db.managed) return json({runs: [], lastSuccess: null});
+      const response = await workerManagement(db, "restore-drills");
+      if (response.status === 404) return json({runs: [], lastSuccess: null});
+      if (!response.ok) return json({error: "Restore drill history unavailable"}, 503);
+      return json(await response.json());
+    }
     const response = await workerManagement(db, "recovery");
     if (!response.ok) throw Error("Recovery inventory unavailable");
     const {items} = await response.json();

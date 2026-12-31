@@ -1,7 +1,7 @@
 "use client";
 
 import {FormEvent, useEffect, useState} from "react";
-import {Activity, AlertTriangle, Bell, CheckCircle2, HardDrive, History as HistoryIcon, RefreshCw, ShieldAlert, ShieldCheck, Wrench} from "lucide-react";
+import {Activity, AlertTriangle, Bell, CheckCircle2, FlaskConical, HardDrive, History as HistoryIcon, RefreshCw, ShieldAlert, ShieldCheck, Wrench} from "lucide-react";
 import {toast} from "sonner";
 import {Card} from "./ui/card";
 import {Pagination} from "./ui/pagination";
@@ -10,6 +10,7 @@ import type {ConnectionHealth, HealthStatus, HealthSummaryResponse} from "../lib
 import type {Policy, RetentionPolicyHistory, RetentionTiers} from "../lib/retention-state";
 import type {StorageUsage} from "../lib/storage-usage";
 import {storageProviderName} from "../lib/storage-label";
+import {drillAlertLabel, drillSummary, type DrillHistory} from "../lib/restore-drills";
 import {StorageHistoryCard} from "./storage-history";
 import {retentionDescription, RetentionFields, RetentionTemplates} from "./retention-templates";
 
@@ -30,7 +31,7 @@ type AuditItem = {id: number; timestamp: string; actor: string; action: string; 
 type AuditPage = {items: AuditItem[]; total: number; page: number; pageSize: number; pageCount: number};
 type Plan = {candidates: string[]; unverified: string[]; verifiedCount: number; kept?: {id: string; created: string; reasons: string[]}[]};
 const tierNames = ["daily", "weekly", "monthly", "yearly"] as const;
-const reasonNames: Record<string, string> = {minimum: "Minimum copies", recent: "Within age limit", daily: "Daily", weekly: "Weekly", monthly: "Monthly", yearly: "Yearly"};
+const reasonNames: Record<string, string> = {minimum: "Minimum copies", recent: "Within age limit", daily: "Daily", weekly: "Weekly", monthly: "Monthly", yearly: "Yearly", "restore-tested": "Last successful restore drill"};
 const sizeNumber = new Intl.NumberFormat(undefined, {maximumFractionDigits: 1});
 function size(bytes: number) {
   const units = ["B", "KB", "MB", "GB", "TB", "PB"];
@@ -50,6 +51,8 @@ const healthLabels: Record<HealthStatus, string> = {
   failed: "Failed",
   setup: "Setup needed",
 };
+
+const drillStateLabels = {unavailable: "Unavailable", none: "Not run", passed: "Passed", attention: "Needs attention", failed: "Failed"} as const;
 
 function formatAge(seconds: number) {
   if (seconds < 60) return "Just now";
@@ -100,6 +103,7 @@ export function Management({database, view, historyVersion}: {
   const [integrity, setIntegrity] = useState<IntegrityState>();
   const [integrityBusy, setIntegrityBusy] = useState(false);
   const [integrityError, setIntegrityError] = useState("");
+  const [drills, setDrills] = useState<{url: string; history: DrillHistory | null}>();
   const [audit, setAudit] = useState<AuditPage>();
   const [auditPage, setAuditPage] = useState(1);
   const [auditAction, setAuditAction] = useState("");
@@ -251,6 +255,17 @@ export function Management({database, view, historyVersion}: {
     return () => {current = false;};
   }, [overview, url, historyRefresh]);
 
+  useEffect(() => {
+    if (!overview) return;
+    let current = true;
+    const drillURL = databaseURL("/api/recovery", database) + "&view=drills";
+    dashboardRequest<DrillHistory>(drillURL).then(
+      history => {if (current) setDrills({url: drillURL, history});},
+      () => {if (current) setDrills({url: drillURL, history: null});},
+    );
+    return () => {current = false;};
+  }, [overview, database, historyRefresh]);
+
   async function runIntegrityScan() {
     setIntegrityBusy(true);
     setIntegrityError("");
@@ -342,6 +357,10 @@ export function Management({database, view, historyVersion}: {
       ? `${firstResult.toLocaleString()}–${(firstResult + history.items.length - 1).toLocaleString()} of ${history.total.toLocaleString()} ${history.total === 1 ? "execution" : "executions"}`
       : "0 executions";
     const activeHealth = health?.connections.find(item => item.id === database);
+    // Ignore a response for a previously selected database.
+    const drillHistory = drills?.url === databaseURL("/api/recovery", database) + "&view=drills" ? drills.history : undefined;
+    const drill = drillHistory === undefined ? undefined : drillSummary(drillHistory);
+    const latestDrill = drillHistory?.runs[0];
     return <div className="overview-layout">
       <section className="panel stage health-summary" aria-label="Backup health summary">
         <div className="health-summary-header">
@@ -451,6 +470,14 @@ export function Management({database, view, historyVersion}: {
                 aria-valuemax={100} aria-valuenow={Math.round(usage)}><span style={{width: usage + "%"}}/></div>}
             </>}
         </div>
+        <div className="metric" role="group" aria-labelledby="restore-drill-label">
+          <div className="metric-label" id="restore-drill-label"><FlaskConical size={17} aria-hidden="true"/>Restore drill</div>
+          {drill ? <>
+            <strong className="metric-value" data-drill={drill.state}>{drillStateLabels[drill.state]}</strong>
+            <span className="metric-detail">{drill.text}</span>
+            {latestDrill && <span className="metric-detail">{timestamp(latestDrill.finished)}</span>}
+          </> : <span className="metric-detail">Loading restore drills…</span>}
+        </div>
       </section>
       <StorageHistoryCard database={database} refresh={historyRefresh} size={size}/>
       <div className="overview-content">
@@ -492,7 +519,8 @@ export function Management({database, view, historyVersion}: {
               <div><p>No recent alerts</p><span>Failures and stalled executions appear here.</span></div>
             </div> : <ul className="alert-list">
               {alerts.map(alert => <li key={alert.id}>
-                <strong>{alert.kind === "failed" ? "Failed" : "Stalled"}</strong>
+                <strong>{alert.kind === "failed" ? "Failed" : alert.kind === "stalled" ? "Stalled" :
+                  drillAlertLabel(alert.kind) ?? alert.kind.replaceAll("-", " ")}</strong>
                 <span className="execution-id">{alert.id}</span><span>{timestamp(alert.since)}</span>
               </li>)}
             </ul>}

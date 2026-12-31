@@ -106,6 +106,39 @@ func LoadManifest(path string) (Manifest, error) {
 type decryptSource struct {
 	m        Manifest
 	identity string
+	// drain finishes the download after age rejects the archive, so a digest
+	// mismatch can be told apart from a wrong identity.
+	drain bool
+}
+
+// outputWriter remembers a failure to write the decrypted data. age itself only
+// reports a closed pipe.
+type outputWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (o *outputWriter) Write(p []byte) (int, error) {
+	n, err := o.w.Write(p)
+	if err != nil {
+		o.err = err
+	}
+	return n, err
+}
+
+// drainWriter discards data once its destination stops accepting it.
+type drainWriter struct {
+	w      io.Writer
+	closed bool
+}
+
+func (d *drainWriter) Write(p []byte) (int, error) {
+	if !d.closed {
+		if _, err := d.w.Write(p); err != nil {
+			d.closed = true
+		}
+	}
+	return len(p), nil
 }
 
 func (s decryptSource) Export(ctx context.Context, w io.Writer) error {
@@ -130,45 +163,67 @@ func (s decryptSource) Export(ctx context.Context, w io.Writer) error {
 	c := &counter{w: h}
 	decrypt := exec.CommandContext(ctx, "age", "--decrypt", "--identity", s.identity)
 	decrypt.Stdin = input
-	decrypt.Stdout = w
+	output := &outputWriter{w: w}
+	decrypt.Stdout = output
 	if err := decrypt.Start(); err != nil {
 		return err
 	}
 	_ = input.Close()
 	done := make(chan error, 1)
 	go func() {
-		_, err := io.Copy(feed, io.TeeReader(reader, c))
+		var target io.Writer = feed
+		if s.drain {
+			target = &drainWriter{w: feed}
+		}
+		// One byte past the signed size is enough to detect a longer object.
+		_, err := io.Copy(target, io.TeeReader(io.LimitReader(reader, s.m.Bytes+1), c))
 		_ = feed.Close()
 		done <- err
 	}()
 	de := decrypt.Wait()
-	if de != nil {
+	if de != nil && (!s.drain || output.err != nil) {
 		cancel()
 	}
 	fe := <-done
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if de != nil {
-		return errors.New("decryption failed")
+	if output.err != nil {
+		return fmt.Errorf("write recovered archive: %w", output.err)
+	}
+	// A finished download that differs from the manifest is an integrity
+	// failure, even when age also rejected the ciphertext.
+	if fe == nil && (c.n != s.m.Bytes || hex.EncodeToString(h.Sum(nil)) != s.m.SHA256) {
+		return ErrDownloadIntegrity
+	}
+	// Without draining, a failed download may only be the result of age exiting.
+	if de != nil && (fe == nil || !s.drain) {
+		return ErrDecryption
 	}
 	if fe != nil {
 		return fmt.Errorf("download failed: %w", fe)
 	}
-	if c.n != s.m.Bytes || hex.EncodeToString(h.Sum(nil)) != s.m.SHA256 {
-		return errors.New("download integrity mismatch")
-	}
 	return nil
 }
+
+var (
+	// ErrDecryption reports that age could not decrypt the archive, for
+	// example with the wrong identity.
+	ErrDecryption = errors.New("decryption failed")
+	// ErrDownloadIntegrity reports ciphertext that differs from its manifest.
+	ErrDownloadIntegrity = errors.New("download integrity mismatch")
+	// ErrArchiveTooLarge reports an archive above the caller's size limit.
+	ErrArchiveTooLarge = errors.New("archive exceeds size limit")
+)
 
 // recoverTo writes the archive in the format the engine's restore tool reads.
 // The compression record comes from the authenticated manifest.
 func recoverTo(ctx context.Context, m Manifest, identity, dest string) (backup.Result, error) {
-	return backup.Run(ctx, recoverySource(m, identity), dest)
+	return backup.Run(ctx, recoverySource(m, identity, false), dest)
 }
 
-func recoverySource(m Manifest, identity string) backup.Source {
-	var src backup.Source = decryptSource{m, identity}
+func recoverySource(m Manifest, identity string, drain bool) backup.Source {
+	var src backup.Source = decryptSource{m: m, identity: identity, drain: drain}
 	if compression.NeedsUnwrap(m.Compression) {
 		src = unwrapSource{src}
 	}

@@ -3,6 +3,7 @@ package remote
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -125,6 +126,18 @@ func TestCompressionEncryptedReadBackAndRestore(t *testing.T) {
 			}
 		})
 	}
+	t.Run("decoded size limit", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		out := filepath.Join(dir, "bounded-out")
+		limit := int64(len(plain.text) / 2)
+		if _, err := catalog.RestoreBounded(ctx, "level-six", identity, out, limit); !errors.Is(err, ErrArchiveTooLarge) {
+			t.Fatalf("oversized decoded archive: %v", err)
+		}
+		if _, err := os.Stat(out); !os.IsNotExist(err) {
+			t.Fatalf("oversized archive published output: %v", err)
+		}
+	})
 	t.Run("failed GZIP publishes no recovered output", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()

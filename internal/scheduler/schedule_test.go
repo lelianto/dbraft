@@ -15,6 +15,7 @@ func TestScheduleNext(t *testing.T) {
 		{name: "cron in configured timezone", cron: "0 8 * * MON-FRI", zone: "America/New_York", want: 30 * time.Second},
 		{name: "cron with seconds", cron: "*/15 * * * * *", after: time.Second, want: 15 * time.Second},
 		{name: "interval skips elapsed slots", interval: "10s", after: 35 * time.Second, want: 40 * time.Second},
+		{name: "interval with a later anchor", interval: "10s", after: -time.Second, want: 10 * time.Second},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			s, err := Parse(test.cron, test.interval, test.zone)

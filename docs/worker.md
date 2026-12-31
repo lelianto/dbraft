@@ -37,6 +37,39 @@ The worker exposes the same scan through the management API and can run it on a 
 
 Scans share the worker execution slot with backups and retention deletion, so a scan is skipped or returns `409` while a backup is running. Integrity issues appear in `GET /manage/alerts` as `integrity-*` alerts with the affected backup ID.
 
+## Scheduled restore drills
+
+An opt-in standalone PostgreSQL worker can restore its most recent completed backup into a temporary database and run an application-specific check after the restore commits. The worker refuses to start when the drill host and port match the source `PGHOST` or `PGHOSTADDR` and `PGPORT`, because drills create and drop databases. This comparison cannot detect two hostnames for the same server. Configure a separate PostgreSQL instance for drills, with access limited to operators authorized to handle the restored data. Use a dedicated login with `CREATEDB` and the drill instance's TLS CA. In the dedicated password file, use `*` for the database field and scope the entry to the drill host, port, and user so it also matches generated database names. The worker ends its remaining sessions on that database and drops it after validation, including after a validation failure or graceful cancellation. If a process is killed before cleanup completes, review the worker logs and check for orphaned `dbraft_drill_*` databases on the drill instance.
+
+```sh
+export DBRAFT_RESTORE_DRILL_CRON='0 4 * * *'
+export DBRAFT_RESTORE_DRILL_TIMEZONE='Asia/Jakarta'
+export DBRAFT_RESTORE_DRILL_IDENTITY='/path/to/drill-age-identity'
+export DBRAFT_RESTORE_DRILL_PGHOST='drill-postgres.example.internal'
+export DBRAFT_RESTORE_DRILL_PGPORT='5432'
+export DBRAFT_RESTORE_DRILL_PGUSER='dbraft_drill'
+export DBRAFT_RESTORE_DRILL_PGDATABASE='postgres'
+export DBRAFT_RESTORE_DRILL_PGPASSFILE='/path/to/drill.pgpass'
+export DBRAFT_RESTORE_DRILL_PGSSLROOTCERT='/path/to/drill-ca.pem'
+export DBRAFT_RESTORE_DRILL_CHECK='SELECT count(*) > 0 FROM public.recovery_fixture'
+```
+
+The check is operator-supplied SQL. Use a single scalar boolean `SELECT` without a trailing semicolon. Choose an invariant for your application, such as expected relationships or the presence of a known record. Use a private temporary filesystem for the decrypted archive and protect the age identity with the worker user's permissions. The recovery deadline is 30 minutes, and both ciphertext and decoded archive size are limited to 10 GiB.
+
+You can use `DBRAFT_RESTORE_DRILL_INTERVAL` instead of cron. Schedule the drill outside the backup window because both jobs use the same worker execution slot. A drill waits up to 30 minutes for a running job to finish before it records a missed slot. A backup that comes due during a drill is skipped. When both use intervals and come due together, the backup runs first. The drill uses the newest successfully completed backup from this worker's persistent history. Archives produced by a separate CLI invocation have no worker history record. A failure on the selected archive stays visible for that run.
+
+For a standalone SQLite worker, use the same schedule and identity settings. The worker opens the recovered database read-only in its private temporary directory and checks SQLite integrity. Set `DBRAFT_RESTORE_DRILL_CHECK` to a query returning one integer value of `1` when the restored data passes. PostgreSQL connection settings are unnecessary for SQLite drills.
+
+Set `DBRAFT_RESTORE_DRILL_RPO` and `DBRAFT_RESTORE_DRILL_RTO` to Go durations of at least `1s`, such as `26h` and `15m`, to flag a successful drill whose backup age or duration exceeds the objective. Both are optional. A drill that exceeds an objective still counts as a successful restore for retention.
+
+The dashboard **Overview** shows the latest drill result. The **Recovery** page and private `GET /manage/restore-drills` endpoint show the latest 20 attempts and the last successful drill, with any configured objectives. The backup age uses the recorded start of the backup as the recovery-point estimate. Duration includes archive recovery, database restore, validation, and cleanup.
+
+A failed attempt records one of these reasons instead of tool or database output: `archive-unverified` (missing or invalid manifest, or ciphertext that does not match it), `archive-unavailable` (storage could not be read), `archive-too-large`, `decryption-failed` (for example, the wrong age identity), `target-unavailable` (the temporary database could not be created), `restore-failed`, `validation-failed`, `cleanup-failed`, `timeout`, or `worker-stopping`. A missed slot records `worker-busy` (another job held the worker for the whole wait) or `worker-stopping`.
+
+The private `GET /manage/alerts` feed reports the latest attempt as `restore-drill-failed`, `restore-drill-missed`, `restore-drill-rpo-exceeded`, or `restore-drill-rto-exceeded`. The worker also logs `event=restore_drill_failed`, `restore_drill_missed`, or `restore_drill_objective_exceeded` for log-based notification routing. Use independent monitoring of the last successful drill to detect worker downtime.
+
+Retention protects the backup ID from the last successful drill. The preview lists this protection, and confirmed deletion checks it again before removing any selected backup.
+
 ## Monitoring
 
 Run the freshness probe from independent monitoring on the private network. Send `GET /manage/backup-freshness?maxAgeSeconds=93600` with the management bearer token. The example gives a daily backup two hours of slack. Choose the age limit from the backup interval and the agreed RPO. A `200` reports `fresh` with the last successful built-in or SendMQ execution ID and its start and finish timestamps. A `503` reports `missing` or `stale`, or a management error. Alert on non-`200` responses and connection failures. The probe uses the worker execution history, so SendMQ trials count toward freshness. Use SendMQ run history for per-schedule delivery monitoring and run periodic restores to confirm recovery.

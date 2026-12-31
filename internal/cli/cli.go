@@ -17,6 +17,7 @@ import (
 	"github.com/lelianto/dbraft/internal/sqlite"
 	"github.com/lelianto/dbraft/internal/worker"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -312,6 +313,10 @@ func serve() error {
 	}
 	defer lock.Close()
 	catalog := remote.Catalog{Destination: config.Env("REMOTE")}
+	drill, err := configureRestoreDrill(source, catalog)
+	if err != nil {
+		return err
+	}
 	scanSchedule, err := scheduler.Parse(config.Env("INTEGRITY_SCAN_CRON"), config.Env("INTEGRITY_SCAN_INTERVAL"), config.Env("INTEGRITY_SCAN_TIMEZONE"))
 	if err != nil {
 		return fmt.Errorf("integrity scan schedule: %w", err)
@@ -401,10 +406,29 @@ func serve() error {
 			})
 		}
 	}()
+	drillDone := make(chan struct{})
+	go func() {
+		defer close(drillDone)
+		if drill == nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-done:
+			// Backup and drill intervals start together. Anchor drills slightly
+			// later so a backup due at the same moment takes the worker first.
+			drill.schedule.RunFrom(ctx, time.Now().Add(time.Second), func(at time.Time) {
+				if err := w.RunRestoreDrill(at, drill.objectives, drill.run); err != nil {
+					slog.Error("Could not record scheduled restore drill", "slot", at.UTC())
+				}
+			})
+		}
+	}()
 	defer func() {
 		stop()
 		<-scheduledDone
 		<-scanDone
+		<-drillDone
 		<-done
 		w.Wait()
 	}()
