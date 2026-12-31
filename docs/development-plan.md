@@ -1,208 +1,208 @@
-# Rencana pengembangan DBRaft 2027
+# DBRaft development plan 2027
 
-Dokumen ini menetapkan arah pengembangan DBRaft dari v0.3.0 menuju v1.0. Checklist gate rilis dan penilaian level kesiapan dipelihara di [release gate](release-gate.md). Fokusnya tiga hal: memperluas dukungan database dan storage, menguji setiap provider dengan layanan nyata, dan membuka jalur deployment di AWS. Prinsip proyek tetap: self-hosted, tanpa dependensi Go pihak ketiga, fail closed, tidak menimpa backup, dan tidak pernah mengunggah ekspor tanpa enkripsi.
+This document sets the development direction of DBRaft from v0.3.0 to v1.0. The release gate checklist and readiness assessment are maintained in the [release gate](release-gate.md). It focuses on three things: expanding database and storage support, testing every provider with real services, and opening a deployment path on AWS. The project principles remain: self-hosted, no third-party Go dependencies, fail closed, never overwrite backups, and never upload an unencrypted export.
 
-## 1. Kondisi saat ini
+## 1. Current state
 
-Yang sudah berjalan dan teruji:
+Running and tested:
 
-- Ekspor lokal PostgreSQL, Neon, Supabase, dan MongoDB. Backup terenkripsi (age) dengan manifest HMAC-SHA256 ke rclone remote. Restore by ID dengan verifikasi integritas.
-- Dashboard: koneksi terkelola, onboarding Neon/Supabase/PostgreSQL/MongoDB, storage Google Drive/OAuth dan S3-compatible (fixture), jadwal SendMQ (trial dan pause), retensi dengan konfirmasi, webhook, restore ke database kosong terpisah.
-- Worker dengan idempotensi delivery SendMQ, rekonsiliasi restart, batas waktu 30 menit, dan alert freshness.
-- CI: `go test -race`, `go vet`, `tests/restore-drill.sh`, `tests/trigger-proxy.sh`, build dan tes web termasuk Chromium.
+- Local exports of PostgreSQL, Neon, Supabase, and MongoDB. Encrypted backups (age) with HMAC-SHA256 manifests to an rclone remote. Restore by ID with integrity verification.
+- Dashboard: managed connections, Neon/Supabase/PostgreSQL/MongoDB onboarding, Google Drive/OAuth and S3-compatible storage (fixture), SendMQ schedules (trial and pause), retention with confirmation, webhooks, restore to a separate empty database.
+- A worker with SendMQ delivery idempotency, restart reconciliation, a 30-minute time limit, and freshness alerts.
+- CI: `go test -race`, `go vet`, `tests/restore-drill.sh`, `tests/trigger-proxy.sh`, web build and tests including Chromium.
 
-Celah yang harus ditutup (dari README dan roadmap):
+Gaps to close (from the README and roadmap):
 
-- Backup dari sumber Supabase hosted dan `pg_restore` langsung ke Supabase belum diuji.
-- Jadwal SendMQ dari dashboard dengan key nyata ber-scope `schedules:read`/`schedules:write` belum diuji.
-- Storage S3-compatible baru diuji dengan fixture; belum ada uji live ke S3 atau Object Lock.
-- Belum ada Neon/Supabase/AWS/Atlas di jalur uji otomatis. Bukti saat ini berasal dari drill manual.
-- Satu akun admin untuk semua database. Belum ada role per database dan audit log.
-- Keyring rotasi kunci manifest sudah tersedia di CLI dan worker, tetapi belum diuji lewat drill end-to-end terpisah dan belum ada di dashboard.
-- Registry worker terkelola disimpan di memori proses dashboard, jadi hanya untuk satu instance.
-- Adapter SQLite dan MySQL/MariaDB sudah tersedia di CLI dan worker, tetapi belum ada bukti uji live untuk keduanya. Cloud SQL, Azure Database, dan MongoDB Atlas juga belum teruji.
-- Artefak dasar deployment AWS sudah ada di `deploy/aws/`, tetapi belum mencakup Object Lock, KMS, ECS/Fargate dengan EFS, dan uji live S3.
+- Backup from a hosted Supabase source and direct `pg_restore` to Supabase are not tested yet.
+- SendMQ schedules from the dashboard with a real key scoped to `schedules:read`/`schedules:write` are not tested yet.
+- S3-compatible storage is tested only with fixtures. There is no live test against S3 or Object Lock yet.
+- Neon/Supabase/AWS/Atlas are not in the automated test path yet. Current evidence comes from manual drills.
+- One admin account for all databases. No per-database roles or audit log yet.
+- A manifest key rotation keyring is available in the CLI and worker, but it has not been tested through a separate end-to-end drill and is not in the dashboard yet.
+- The managed worker registry is kept in the dashboard's process memory, so it supports only one instance.
+- SQLite and MySQL/MariaDB adapters are available in the CLI and worker, but neither has live test evidence yet. Cloud SQL, Azure Database, and MongoDB Atlas are also untested.
+- Basic AWS deployment artifacts exist in `deploy/aws/`, but they do not cover Object Lock, KMS, ECS/Fargate with EFS, or live S3 tests.
 
-## 2. Tujuan dan prinsip
+## 2. Goals and principles
 
-Tujuan v1.0:
+v1.0 goals:
 
-1. Satu perintah dan satu alur dashboard yang dapat diandalkan untuk PostgreSQL (self-hosted, Neon, Supabase, RDS/Aurora, Cloud SQL, Azure), MongoDB (self-hosted, Atlas), dan MySQL/MariaDB.
-2. Setiap provider yang diiklankan di README lulus uji live terhadap layanan nyata sebelum rilis.
-3. Backup dapat disimpan di Google Drive, AWS S3 (termasuk Object Lock), dan storage S3-compatible lain.
-4. Operator dapat memberi akses per database, merotasi kunci manifest, dan melihat jejak audit.
-5. Jalur deployment di AWS tersedia sebagai contoh siap pakai: image, IAM, secret, scheduler, dan alert.
+1. One reliable command and one reliable dashboard flow for PostgreSQL (self-hosted, Neon, Supabase, RDS/Aurora, Cloud SQL, Azure), MongoDB (self-hosted, Atlas), and MySQL/MariaDB.
+2. Every provider advertised in the README passes live tests against the real service before release.
+3. Backups can be stored in Google Drive, AWS S3 (including Object Lock), and other S3-compatible storage.
+4. Operators can grant access per database, rotate manifest keys, and view an audit trail.
+5. An AWS deployment path is available as a ready-to-use example: image, IAM, secrets, scheduler, and alerts.
 
-Prinsip:
+Principles:
 
-- Uji live memakai data sintetis, akun dan project sekali pakai, serta kredensial di secret manager. Tidak ada kredensial, dump, atau token di Git.
-- Semua fitur baru harus punya uji jalur gagal: kredensial salah, izin kurang, CA salah, timeout, arsip berubah, upload terputus.
-- Format arsip dan manifest lama harus tetap dapat dipulihkan.
-- Provider baru masuk README hanya setelah lulus gate uji live.
+- Live tests use synthetic data, disposable accounts and projects, and credentials in a secret manager. No credentials, dumps, or tokens in Git.
+- Every new feature must have failure path tests: wrong credentials, missing permissions, wrong CA, timeout, modified archive, interrupted upload.
+- Old archive and manifest formats must stay recoverable.
+- A new provider enters the README only after it passes the live test gate.
 
-## 3. Matriks provider dan status wajib uji
+## 3. Provider matrix and required test status
 
-Tingkat uji:
+Test levels:
 
-- **Wajib rilis**: harus lulus sebelum tag rilis. Bukti disimpan di `docs/validation.md`.
-- **Wajib berkala**: dijalankan minimal mingguan di CI live dan sebelum rilis.
-- **Opsional**: diuji saat ada perubahan terkait.
+- **Required for release**: must pass before a release tag. Evidence is stored in `docs/validation.md`.
+- **Required regularly**: run at least weekly in live CI and before a release.
+- **Optional**: tested when there is a related change.
 
-| Provider / jalur | Layanan | Tingkat | Skenario minimum | Kriteria lulus |
+| Provider / path | Service | Level | Minimum scenario | Pass criteria |
 | --- | --- | --- | --- | --- |
-| PostgreSQL self-hosted | Kontainer CI | Wajib rilis | Backup terenkripsi ke rclone lokal, restore ke DB kosong | Semua baris, schema, sequence, RLS cocok |
-| Neon PostgreSQL | Project Neon nyata | Wajib rilis | Backup via CLI dan dashboard, restore ke project/branch terpisah, endpoint langsung `verify-full`, role baca terbatas | Data cocok, waktu tercatat, koneksi tanpa CA ditolak |
-| Supabase PostgreSQL | Project Supabase nyata | Wajib rilis | Backup dari sumber Supabase, restore langsung via `pg_restore` dan via dashboard ke project kosong, uji direct connection dan session pooler | Data cocok; batasan schema terkelola terdokumentasi; kegagalan izin jelas |
-| AWS RDS PostgreSQL | Instance RDS kecil | Wajib rilis | Backup dengan RDS CA bundle, role read-only, restore ke instance DB kosong | Data cocok, CA salah ditolak, versi `pg_dump` sesuai server |
-| AWS Aurora PostgreSQL | Cluster Aurora kecil | Wajib berkala | Sama dengan RDS, termasuk pembacaan lewat writer endpoint | Data cocok, tidak ada perubahan pada cluster sumber |
-| MongoDB self-hosted | Kontainer CI | Wajib rilis | Backup terenkripsi, restore ke DB kosong | Semua dokumen dan tipe cocok |
-| MongoDB Atlas | Cluster Atlas nyata | Wajib rilis | Backup dengan user read-only dan IP access list, restore ke DB terpisah | Dokumen cocok, user tanpa izin ditolak |
-| MySQL / MariaDB | Kontainer CI + satu instance terkelola | Wajib rilis (setelah fitur ada) | Backup dan restore dengan `mysqldump`/`mysql` | Semua tabel, trigger, view cocok |
-| Google Drive | Akun uji | Wajib rilis | Alur yang sudah ada | Sudah terbukti; ulangi tiap rilis |
-| AWS S3 | Bucket nyata | Wajib rilis | Backup ke S3 dengan IAM terbatas, verifikasi manifest, restore | Ciphertext dan manifest cocok, IAM berlebih ditolak |
-| S3 Object Lock | Bucket nyata mode compliance/governance | Wajib rilis (setelah fitur ada) | Hapus objek sebelum retensi habis harus gagal; retensi setelah habis berhasil | Penghapusan ditolak sesuai kebijakan |
-| S3-compatible lain (R2, B2, MinIO, GCS, Azure Blob) | Akun/bucket uji | Wajib berkala | Backup dan restore dasar | Data cocok, batasan backend terdokumentasi |
-| Google Cloud SQL | Instance kecil | Opsional | Backup dan restore dasar | Data cocok |
-| Azure Database for PostgreSQL | Instance kecil | Opsional | Backup dan restore dasar | Data cocok |
+| Self-hosted PostgreSQL | CI container | Required for release | Encrypted backup to local rclone, restore to an empty DB | All rows, schemas, sequences, RLS match |
+| Neon PostgreSQL | Real Neon project | Required for release | Backup through CLI and dashboard, restore to a separate project/branch, direct `verify-full` endpoint, limited read role | Data matches, time recorded, connection without CA rejected |
+| Supabase PostgreSQL | Real Supabase project | Required for release | Backup from a Supabase source, direct restore through `pg_restore` and through the dashboard to an empty project, test direct connection and session pooler | Data matches; managed schema limits documented; clear permission failures |
+| AWS RDS PostgreSQL | Small RDS instance | Required for release | Backup with the RDS CA bundle, read-only role, restore to an empty DB instance | Data matches, wrong CA rejected, `pg_dump` version matches the server |
+| AWS Aurora PostgreSQL | Small Aurora cluster | Required regularly | Same as RDS, including reads through the writer endpoint | Data matches, no changes to the source cluster |
+| Self-hosted MongoDB | CI container | Required for release | Encrypted backup, restore to an empty DB | All documents and types match |
+| MongoDB Atlas | Real Atlas cluster | Required for release | Backup with a read-only user and IP access list, restore to a separate DB | Documents match, user without permission rejected |
+| MySQL / MariaDB | CI container + one managed instance | Required for release (once the feature exists) | Backup and restore with `mysqldump`/`mysql` | All tables, triggers, views match |
+| Google Drive | Test account | Required for release | Existing flow | Already proven; repeat for each release |
+| AWS S3 | Real bucket | Required for release | Backup to S3 with limited IAM, manifest verification, restore | Ciphertext and manifest match, excessive IAM rejected |
+| S3 Object Lock | Real bucket in compliance/governance mode | Required for release (once the feature exists) | Deleting an object before retention ends must fail; retention after expiry succeeds | Deletion refused according to policy |
+| Other S3-compatible (R2, B2, MinIO, GCS, Azure Blob) | Test account/bucket | Required regularly | Basic backup and restore | Data matches, backend limits documented |
+| Google Cloud SQL | Small instance | Optional | Basic backup and restore | Data matches |
+| Azure Database for PostgreSQL | Small instance | Optional | Basic backup and restore | Data matches |
 
-Kriteria lulus umum untuk semua uji restore:
+General pass criteria for all restore tests:
 
-- Jumlah baris/dokumen sama dengan fixture.
-- Hash per baris (atau checksum tabel) sama dengan sumber.
-- Schema, primary key, index, sequence, trigger, dan status RLS sesuai fixture.
-- Nilai `NULL`, timestamp, boolean, dan teks non-ASCII utuh.
-- Restore dijalankan pada database target kosong; DBRaft tidak menimpa objek yang sudah ada.
-- Durasi backup dan restore dicatat dalam bukti rilis.
+- The number of rows/documents equals the fixture.
+- The hash per row (or table checksum) equals the source.
+- Schemas, primary keys, indexes, sequences, triggers, and RLS status match the fixture.
+- `NULL` values, timestamps, booleans, and non-ASCII text are intact.
+- The restore runs on an empty target database. DBRaft does not overwrite existing objects.
+- Backup and restore duration are recorded in the release evidence.
 
-## 4. Strategi pengujian
+## 4. Test strategy
 
-### 4.1 Lapisan uji
+### 4.1 Test layers
 
-1. **Unit dan fixture (setiap PR).** Sudah ada di CI: `go test -race ./...`, `go vet ./...`, `tests/restore-drill.sh`, `tests/trigger-proxy.sh`, build web dan tes Playwright.
-2. **Integrasi live (terjadwal dan manual).** Skrip baru di `tests/live/` dengan pola `<provider>.sh`. Setiap skrip:
-   - membaca kredensial dari environment atau secret manager;
-   - membuat fixture sintetis standar;
-   - menjalankan `dbraft check-config`, `backup`, verifikasi manifest, `restore-archive`, lalu restore native ke target kosong;
-   - membandingkan data dengan file verifikasi bersama (`tests/live/postgres-verify.sql`, `tests/live/mongo-verify.js`);
-   - membersihkan resource uji (drop schema/DB, hapus objek, cabut key);
-   - keluar dengan status tidak nol jika satu kriteria gagal.
-3. **End-to-end dashboard (manual per rilis).** Onboarding provider, backup, verifikasi recovery point, restore ke target kosong, retensi, alert. Hasil tercatat di `docs/validation.md`.
-4. **Uji negatif wajib.** CA salah, password salah, role tanpa izin baca, token worker salah, arsip diubah, ciphertext terpotong, storage tidak tersedia, timeout di tengah upload, replay delivery. Perilaku harus fail closed.
+1. **Unit and fixtures (every PR).** Already in CI: `go test -race ./...`, `go vet ./...`, `tests/restore-drill.sh`, `tests/trigger-proxy.sh`, web build and Playwright tests.
+2. **Live integration (scheduled and manual).** New scripts in `tests/live/` that follow the `<provider>.sh` pattern. Each script:
+   - reads credentials from the environment or a secret manager;
+   - creates the standard synthetic fixture;
+   - runs `dbraft check-config`, `backup`, manifest verification, `restore-archive`, then a native restore to an empty target;
+   - compares data with the shared verification files (`tests/live/postgres-verify.sql`, `tests/live/mongo-verify.js`);
+   - cleans up test resources (drops schemas/DBs, deletes objects, revokes keys);
+   - exits with a nonzero status if any criterion fails.
+3. **Dashboard end-to-end (manual per release).** Provider onboarding, backup, recovery point verification, restore to an empty target, retention, alerts. Results are recorded in `docs/validation.md`.
+4. **Required negative tests.** Wrong CA, wrong password, role without read permission, wrong worker token, modified archive, truncated ciphertext, unavailable storage, timeout during upload, delivery replay. Behavior must fail closed.
 
-### 4.2 Fixture standar
+### 4.2 Standard fixtures
 
-Satu fixture PostgreSQL dipakai untuk semua provider: tabel dengan primary key, `text`, `integer`, `boolean`, `timestamptz`, `numeric`, `jsonb`, `bytea`, sequence, satu baris `NULL`, teks non-ASCII, view, index, trigger, dan RLS pada tabel terpisah. Satu fixture MongoDB berisi semua tipe dasar dan nested document. Fixture SQLite mencakup tabel, index, view, trigger, sequence, dan uji tulis paralel. Fixture MySQL/MariaDB mencakup tabel, index, view, trigger, procedure, function, dan event.
+One PostgreSQL fixture is used for all providers: a table with a primary key, `text`, `integer`, `boolean`, `timestamptz`, `numeric`, `jsonb`, `bytea`, a sequence, one `NULL` row, non-ASCII text, a view, an index, a trigger, and RLS on a separate table. One MongoDB fixture contains all basic types and nested documents. The SQLite fixture covers tables, indexes, views, triggers, sequences, and a parallel write test. The MySQL/MariaDB fixture covers tables, indexes, views, triggers, procedures, functions, and events.
 
-### 4.3 Workflow CI live
+### 4.3 Live CI workflow
 
-- `.github/workflows/live-providers.yml` dengan `workflow_dispatch` dan jadwal mingguan. Matrix per provider, secret disimpan di GitHub Environment `live-test`.
-- Job PR tidak memakai kredensial live. PR hanya menjalankan lapisan 1.
-- Rilis menjalankan matrix wajib rilis dan menyimpan log, durasi, serta commit di `docs/validation.md`.
-- Biaya dikendalikan: instance/bucket terkecil, satu project per provider, hapus resource setelah uji, dan alert anggaran di penyedia.
+- `.github/workflows/live-providers.yml` with `workflow_dispatch` and a weekly schedule. A matrix per provider, with secrets stored in the `live-test` GitHub Environment.
+- PR jobs do not use live credentials. PRs run only layer 1.
+- Releases run the required-for-release matrix and store logs, duration, and commit in `docs/validation.md`.
+- Costs are controlled: smallest instances/buckets, one project per provider, resources deleted after tests, and budget alerts at the providers.
 
-### 4.4 Bukti rilis
+### 4.4 Release evidence
 
-`docs/validation.md` berisi tabel: tanggal, commit/tag, provider, jalur (CLI/dashboard/worker), hasil, durasi backup, durasi restore, tautan log. Rilis tidak diterbitkan jika ada provider "Wajib rilis" tanpa bukti.
+`docs/validation.md` contains a table: date, commit/tag, provider, path (CLI/dashboard/worker), result, backup duration, restore duration, log link. A release is not published if any "Required for release" provider has no evidence.
 
-## 5. Fase pengembangan
+## 5. Development phases
 
-Urutan ini mendahulukan pengujian provider PostgreSQL hosted yang sudah dijual di README, lalu storage/AWS, lalu keamanan, lalu mesin database baru.
+This order puts testing of the hosted PostgreSQL providers already advertised in the README first, then storage/AWS, then security, then new database engines.
 
-### Fase 0 — Fondasi pengujian live (2 minggu, target v0.3.x)
+### Phase 0 — Live testing foundation (2 weeks, target v0.3.x)
 
-- Tambahkan `tests/live/` dengan skrip Neon, Supabase, dan self-hosted, helper fixture dan verifikasi bersama.
-- Tambahkan workflow CI live manual/mingguan dengan GitHub Environment dan approval untuk rilis.
-- Buat `docs/validation.md` dan pindahkan bukti 16 Desember 2026 ke sana.
-- Perbaiki celah kecil yang ditemukan saat uji live pertama.
+- Add `tests/live/` with Neon, Supabase, and self-hosted scripts, plus shared fixture and verification helpers.
+- Add a manual/weekly live CI workflow with a GitHub Environment and approval for releases.
+- Create `docs/validation.md` and move the December 16, 2026 evidence there.
+- Fix small gaps found during the first live tests.
 
-Selesai bila: Neon dan Supabase lulus otomatis dari CI live dengan data sintetis, tanpa langkah manual.
+Done when: Neon and Supabase pass automatically in live CI with synthetic data, without manual steps.
 
-### Fase 1 — PostgreSQL hosted lengkap (3–4 minggu, target v0.4)
+### Phase 1 — Complete hosted PostgreSQL (3–4 weeks, target v0.4)
 
-- Uji dan perbaiki backup sumber Supabase hosted (`dbraft supabase` dan koneksi dashboard), termasuk direct connection, session pooler IPv4, dan CA Supabase.
-- Uji restore langsung via `pg_restore` ke Supabase, Neon, dan PostgreSQL terkelola. Perbarui dokumen: apa yang tidak ikut (role global, Storage, schema terkelola) dan prosedur yang disarankan.
-- Tambahkan dukungan eksplisit target restore terkelola (RDS, Aurora, Cloud SQL, Azure) dengan panduan CA, versi tool, dan parameter koneksi.
-- Tambahkan provider AWS RDS/Aurora ke matriks dan onboarding dashboard.
-- Perbaiki penanganan metadata yang tidak dapat ditulis saat restore ke layanan terkelola (misalnya ekstensi atau role yang dikelola penyedia) dan dokumentasikan hasilnya.
+- Test and fix backups of hosted Supabase sources (`dbraft supabase` and dashboard connections), including direct connection, the IPv4 session pooler, and the Supabase CA.
+- Test direct restore through `pg_restore` to Supabase, Neon, and managed PostgreSQL. Update the documents: what is not included (global roles, Storage, managed schemas) and the recommended procedure.
+- Add explicit support for managed restore targets (RDS, Aurora, Cloud SQL, Azure) with guidance on CAs, tool versions, and connection parameters.
+- Add AWS RDS/Aurora to the matrix and dashboard onboarding.
+- Improve handling of metadata that cannot be written during a restore to a managed service (for example, extensions or roles managed by the provider) and document the outcome.
 
-Selesai bila: Neon, Supabase, RDS, Aurora, dan self-hosted lulus uji live dan tercatat di README.
+Done when: Neon, Supabase, RDS, Aurora, and self-hosted pass live tests and are listed in the README.
 
-### Fase 2 — Storage cloud dan fondasi AWS (3–4 minggu, target v0.5)
+### Phase 2 — Cloud storage and AWS foundation (3–4 weeks, target v0.5)
 
-- Uji live Google Drive, AWS S3, dan minimal dua backend S3-compatible lain (R2, MinIO/B2). Dokumentasikan perbedaan backend.
-- Konfigurasi rclone S3 untuk AWS: region, endpoint, profil IAM, dan penulisan immutable.
-- Validasi Object Lock S3: mode governance/compliance, retensi per objek, penolakan hapus. Pisahkan kredensial tulis, baca pemulihan, dan hapus.
-- Tambahkan contoh deployment AWS di `deploy/aws/`: Dockerfile, task ECS/Fargate atau systemd EC2, IAM policy least privilege (per prefix bucket), Secrets Manager, parameter SSM, dan CloudWatch alarm untuk backup gagal/terlambat.
-- Tambahkan opsi scheduler AWS: EventBridge Scheduler memanggil endpoint worker privat (pengganti alternatif SendMQ) dengan delivery ID stabil.
-- Integrasi opsional KMS: amplop kunci age tetap dipertahankan; KMS hanya untuk melindungi kunci lokal atau secret.
+- Live test Google Drive, AWS S3, and at least two other S3-compatible backends (R2, MinIO/B2). Document the backend differences.
+- rclone S3 configuration for AWS: region, endpoint, IAM profile, and immutable writes.
+- S3 Object Lock validation: governance/compliance mode, per-object retention, deletion refusal. Separate write, recovery read, and delete credentials.
+- Add an AWS deployment example in `deploy/aws/`: Dockerfile, ECS/Fargate task or EC2 systemd, least-privilege IAM policy (per bucket prefix), Secrets Manager, SSM parameters, and CloudWatch alarms for failed/late backups.
+- Add an AWS scheduler option: EventBridge Scheduler calls a private worker endpoint (an alternative to SendMQ) with a stable delivery ID.
+- Optional KMS integration: the age key envelope stays, and KMS only protects local keys or secrets.
 
-Selesai bila: satu worker di AWS dapat backup dan restore end-to-end ke S3 dengan Object Lock dan IAM terbatas, dan jalur ini tercatat di `docs/validation.md`.
+Done when: a worker on AWS can back up and restore end to end to S3 with Object Lock and limited IAM, and this path is recorded in `docs/validation.md`.
 
-### Fase 3 — Keamanan, tata kelola, dan operasional (4 minggu, target v0.6)
+### Phase 3 — Security, governance, and operations (4 weeks, target v0.6)
 
-- Role per database di dashboard (admin, operator, viewer) dengan pembatasan rute API, tanpa pernah mencatat rahasia di audit log.
-- Audit log persisten untuk login, perubahan koneksi, backup, restore, jadwal, dan retensi.
-- Key ID dan keyring manifest: manifest baru memuat key ID; verifikasi mencoba kunci yang cocok; prosedur rotasi diuji sebelum format diubah.
-- Restore drill ke target cloud terjadwal, dengan catatan waktu terakhir sukses, durasi, dan metrik RPO/RTO di dashboard.
-- Registry worker terkelola dipindahkan ke state persisten bersama agar dashboard dapat berjalan lebih dari satu instance.
-- Antrian/penjadwalan internal opsional tanpa SendMQ untuk pemasangan yang tidak memakai layanan eksternal.
+- Per-database roles in the dashboard (admin, operator, viewer) with API route restrictions, never writing secrets to the audit log.
+- Persistent audit log for sign-ins, connection changes, backups, restores, schedules, and retention.
+- Manifest key ID and keyring: new manifests contain a key ID, verification tries the matching key, and the rotation procedure is tested before the format changes.
+- Scheduled restore drills to a cloud target, with the last success time, duration, and RPO/RTO metrics in the dashboard.
+- Move the managed worker registry to shared persistent state so that the dashboard can run more than one instance.
+- Optional internal queue/scheduling without SendMQ for installations that do not use external services.
 
-Selesai bila: rotasi kunci teruji dengan backup lama dan baru, role serta audit teruji, dan drill restore cloud berjalan otomatis.
+Done when: key rotation is tested with old and new backups, roles and audit are tested, and cloud restore drills run automatically.
 
-### Fase 4 — Mesin database lain (4–6 minggu, target v0.7)
+### Phase 4 — Other database engines (4–6 weeks, target v0.7)
 
-- MongoDB Atlas: uji live, role read-only, IP access list, restore ke DB terpisah, dokumentasi.
-- MySQL/MariaDB: sumber dan restore baru (`mysqldump`/`mysql`), fixture, dashboard, worker, skrip drill, uji live.
-- Google Cloud SQL dan Azure Database for PostgreSQL: uji live dasar.
-- Perluas matriks provider di README hanya untuk yang sudah lulus.
+- MongoDB Atlas: live tests, read-only role, IP access list, restore to a separate DB, documentation.
+- MySQL/MariaDB: new source and restore (`mysqldump`/`mysql`), fixture, dashboard, worker, drill script, live tests.
+- Google Cloud SQL and Azure Database for PostgreSQL: basic live tests.
+- Expand the provider matrix in the README only for those that have passed.
 
-Selesai bila: MySQL/MariaDB dan Atlas lulus uji live, dan setiap mesin punya skrip drill yang berjalan di CI.
+Done when: MySQL/MariaDB and Atlas pass live tests, and every engine has a drill script that runs in CI.
 
-### Fase 5 — Pengerasan menuju v1.0 (3–4 minggu)
+### Phase 5 — Hardening toward v1.0 (3–4 weeks)
 
-- Uji beban dan data besar: durasi, pemakaian disk sementara, timeout, perilaku worker saat upload lambat.
-- Uji upgrade dan kompatibilitas: backup format lama dapat diverifikasi dan dipulihkan setelah semua perubahan.
-- Audit keamanan mandiri, dependensi, dan dokumentasi operasi.
-- Rilis v1.0 dengan semua provider "Wajib rilis" memiliki bukti uji live terbaru.
+- Load and large data tests: duration, temporary disk usage, timeouts, worker behavior during slow uploads.
+- Upgrade and compatibility tests: old backup formats can be verified and restored after all changes.
+- Self-run audit of security, dependencies, and operations documentation.
+- Release v1.0 with recent live test evidence for every "Required for release" provider.
 
-## 6. Prioritas dan ringkasan jadwal
+## 6. Priorities and schedule summary
 
-| Fase | Fokus | Target |
+| Phase | Focus | Target |
 | --- | --- | --- |
-| 0 | Fondasi uji live | v0.3.x |
+| 0 | Live testing foundation | v0.3.x |
 | 1 | Neon, Supabase, RDS/Aurora | v0.4 |
-| 2 | S3, Object Lock, deployment AWS | v0.5 |
-| 3 | Role, audit, rotasi kunci, drill cloud | v0.6 |
+| 2 | S3, Object Lock, AWS deployment | v0.5 |
+| 3 | Roles, audit, key rotation, cloud drills | v0.6 |
 | 4 | Atlas, MySQL/MariaDB, Cloud SQL/Azure | v0.7 |
-| 5 | Pengerasan dan v1.0 | v1.0 |
+| 5 | Hardening and v1.0 | v1.0 |
 
-## 7. Bukan tujuan (saat ini)
+## 7. Non-goals (for now)
 
-- Backup fisika atau PITR/WAL archiving. DBRaft tetap backup logis; PITR adalah tanggung jawab database atau penyedia.
-- Control plane SaaS terkelola. DBRaft tetap dijalankan di infrastruktur pengguna.
-- Migrasi data antar mesin database.
-- Dukungan DynamoDB, Redis, atau database non-relasional lain sebelum MySQL dan Atlas stabil.
-- Menyimpan kunci enkripsi di server. Kunci age tetap offline; KMS hanya opsional untuk melindungi secret.
+- Physical backups or PITR/WAL archiving. DBRaft remains a logical backup tool. PITR is the responsibility of the database or provider.
+- A managed SaaS control plane. DBRaft still runs on the user's infrastructure.
+- Data migration between database engines.
+- Support for DynamoDB, Redis, or other non-relational databases before MySQL and Atlas are stable.
+- Storing encryption keys on the server. The age key stays offline, and KMS is only optional for protecting secrets.
 
-## 8. Risiko dan mitigasi
+## 8. Risks and mitigation
 
-- **Batas layanan terkelola**: role dan schema khusus tidak dapat ditulis atau dibaca. Mitigasi: dokumentasikan batasan, uji restore langsung, dan sediakan opsi `--no-owner --no-privileges` yang sudah dipakai.
-- **Versi tool tidak cocok**: `pg_dump` harus minimal versi mayor server. Mitigasi: cek versi di `check-config`, uji live, dan pesan error yang jelas.
-- **Biaya uji live**: gunakan resource terkecil, matikan otomatis, hapus setelah uji, dan batasi jadwal.
-- **Kebocoran rahasia**: semua secret di GitHub Environment/secret manager, data sintetis, rotasi setelah uji, dan pemeriksaan log.
-- **Perubahan provider**: API dan batasan hosting dapat berubah. Mitigasi: CI live mingguan mendeteksi regresi lebih awal.
+- **Managed service limits**: some roles and schemas cannot be written or read. Mitigation: document the limits, test direct restores, and provide the `--no-owner --no-privileges` options already in use.
+- **Tool version mismatch**: `pg_dump` must be at least the server's major version. Mitigation: a version check in `check-config`, live tests, and clear error messages.
+- **Live test costs**: use the smallest resources, shut them down automatically, delete them after tests, and limit the schedule.
+- **Secret leaks**: all secrets in a GitHub Environment/secret manager, synthetic data, rotation after tests, and log checks.
+- **Provider changes**: APIs and hosting limits can change. Mitigation: weekly live CI detects regressions earlier.
 
-## 9. Status implementasi
+## 9. Implementation status
 
-- **Fase 0 (selesai, menunggu uji live):** skrip `tests/live/` untuk Neon, Supabase, PostgreSQL terkelola, dan MongoDB/Atlas; fixture sintetis; workflow `.github/workflows/live-providers.yml`; panduan [uji live provider](live-testing.md); log bukti [validasi](validation.md).
-- **Fase 2 (sebagian):** contoh deployment AWS di `deploy/aws/` (Dockerfile, systemd EC2, IAM policy S3 per prefix, Lambda penerus EventBridge Scheduler, panduan alert). Belum: Object Lock, KMS, ECS/Fargate dengan EFS, dan uji live S3.
-- **Fase 3 (sebagian):** rotasi kunci manifest sudah diimplementasikan: manifest versi 2 dengan key ID dan `DBRAFT_MANIFEST_KEYRING_FILE`; manifest versi 1 tetap dapat diverifikasi. Lihat [rotasi kunci manifest](key-rotation.md). Belum: role per database, audit log, drill cloud terjadwal, registry multi-instance, scheduler internal.
-- **Fase 1, 5:** belum dikerjakan. Fase 1 memerlukan kredensial Neon/Supabase/AWS untuk uji live.
-- **Fase 4 (sebagian):** adapter SQLite dan MySQL/MariaDB untuk backup dan restore arsip ada di CLI dan worker, termasuk fixture dan skrip live `tests/live/sqlite.sh` dan `tests/live/mysql.sh`. Belum: bukti uji live MySQL/MariaDB, dashboard, Atlas, Cloud SQL, Azure.
+- **Phase 0 (done, waiting for live tests):** `tests/live/` scripts for Neon, Supabase, managed PostgreSQL, and MongoDB/Atlas; synthetic fixtures; the `.github/workflows/live-providers.yml` workflow; the [live provider test](live-testing.md) guide; the [validation](validation.md) evidence log.
+- **Phase 2 (partial):** AWS deployment example in `deploy/aws/` (Dockerfile, EC2 systemd, per-prefix S3 IAM policy, EventBridge Scheduler forwarder Lambda, alert guide). Not done: Object Lock, KMS, ECS/Fargate with EFS, and live S3 tests.
+- **Phase 3 (partial):** manifest key rotation is implemented: version 2 manifests with a key ID and `DBRAFT_MANIFEST_KEYRING_FILE`. Version 1 manifests can still be verified. See [manifest key rotation](key-rotation.md). Not done: per-database roles, audit log, scheduled cloud drills, multi-instance registry, internal scheduler.
+- **Phases 1 and 5:** not started. Phase 1 needs Neon/Supabase/AWS credentials for live tests.
+- **Phase 4 (partial):** SQLite and MySQL/MariaDB adapters for backup and archive restore exist in the CLI and worker, including fixtures and the live scripts `tests/live/sqlite.sh` and `tests/live/mysql.sh`. Not done: MySQL/MariaDB live test evidence, dashboard, Atlas, Cloud SQL, Azure.
 
-## 10. Langkah berikutnya
+## 10. Next steps
 
-1. Setujui matriks provider dan tingkat uji di bagian 3.
-2. Isi secret dan variable untuk workflow live, lalu jalankan job Neon dan Supabase.
-3. Catat hasil di `docs/validation.md` dan perbaiki temuan sebelum Fase 1.
-4. Validasi deployment AWS dengan bucket S3 uji dan data sintetis.
+1. Approve the provider matrix and test levels in section 3.
+2. Fill in the secrets and variables for the live workflow, then run the Neon and Supabase jobs.
+3. Record results in `docs/validation.md` and fix findings before Phase 1.
+4. Validate the AWS deployment with a test S3 bucket and synthetic data.

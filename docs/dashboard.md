@@ -1,10 +1,10 @@
 # Dashboard
 
-For a step-by-step walkthrough, see [Panduan koneksi database dan Google Drive](dashboard-onboarding.md).
+For a step-by-step walkthrough, see [Connect a database and Google Drive](dashboard-onboarding.md).
 
 Use Node 22.13 or later. From `web`, run `npm ci` and `npm run dev`. Set `DBRAFT_DASHBOARD_PASSWORD` to a random ASCII secret of at least 32 characters and `DBRAFT_DASHBOARD_ORIGIN` to the exact HTTPS origin in deployment. Use HTTPS and restrict access to the dashboard. Sign in with the username `admin`.
 
-Open **Agents → Context Timeline** to browse saved coding-agent checkpoints, search their evidence, and copy a handoff preview. This section uses a context project independently of the database selector. See [dashboard context storage and workspace setup](context-quickstart.md#context-timeline-di-dashboard).
+Open **Agents → Context Timeline** to browse saved coding-agent checkpoints, search their evidence, and copy a handoff preview. This section uses a context project independently of the database selector. See [dashboard context storage and workspace setup](context-quickstart.md#context-timeline-in-the-dashboard).
 
 Set `DBRAFT_PUBLIC_LANDING=1` to serve the open-source project landing page at `/`. The dashboard moves to `/dashboard` and keeps its authentication requirement. With a Google sign-in gateway, allow visitors to reach the landing page, `/changelog`, the files under `/brand/`, and Next.js static assets. Require a Google operator session on `/dashboard` and the dashboard APIs, then forward the application credential over the private upstream connection.
 

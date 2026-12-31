@@ -122,7 +122,7 @@ npm run start -- --hostname 127.0.0.1 --port 3000
 
 Open [http://127.0.0.1:3000/#connections](http://127.0.0.1:3000/#connections) and sign in as `admin` using the password in `$DBRAFT_MANAGEMENT_STATE_DIR/dashboard-password`. Use **Color theme** in the top bar for **System**, **Light**, or **Dark** mode.
 
-- [Panduan onboarding database & Google Drive (Bahasa Indonesia)](docs/dashboard-onboarding.md)
+- [Database & Google Drive onboarding guide](docs/dashboard-onboarding.md)
 - [Dashboard server settings & Personal Google Workspaces](docs/dashboard.md)
 
 ---
@@ -161,8 +161,8 @@ All evidence logs are maintained in [docs/validation.md](docs/validation.md) and
 | --- | --- | --- |
 | **Production `dbraft.com` (2026-12-17)** | Two real Google workspaces + live Neon PostgreSQL + live AWS S3 (`ap-southeast-2`, prefix-scoped STS credentials) | Full E2E passed: `age` keygen & S3 storage, concurrent loopback `dbraft serve` workers, local `PGDMP` export, manual & workflow backups, live management views (`history`, `storage`, `alerts`, `retention-dry-run`), HMAC+SHA-256 verification, decrypted download, real restore into empty target DBs (verified row-for-row via SQL in both workspaces), concurrent `20s` native interval schedules, masked PostgreSQL migration (`strictPII` + verified deterministic `@masked.invalid` emails) + `initialize` → `cutover` → `rollback`, direct S3 inspection confirming only `age-encryption.org/v1` ciphertext + `.age.json` manifests, bidirectional live cross-account isolation (`11/11` and `13/13` endpoints returned `404`), and fail-closed `422` check after full AWS/Neon cleanup. |
 | **Live Neon & Supabase Plan 1–2 (2026-12-17)** | Selective backup, restore, checkpoint resume, masked migration, and libpq cutover/rollback against live Neon PostgreSQL 17 and Supabase PostgreSQL 17 (Session pooler port 5432) | Passed on both hosted providers; populated-target restore rejected, masked target rows and original source rows verified, cutover and rollback switched new libpq sessions cleanly. ([details](docs/validation-plan-1-2.md)) |
-| **Automated Live CI (2026-12-16)** | SQLite (concurrent writes), MySQL 8.4.13 (CLI + TLS worker), MariaDB 11.4.14 (CLI + TLS worker) | All passed in GitHub Actions Linux with native restore verification. ([details](docs/validation.md#uji-live-otomatis)) |
-| **Live Google Drive & SendMQ Staging (2026-12-16)** | CLI Drive drills (PostgreSQL 17, MongoDB 7, Neon 17, Supabase SQL Editor), staging dashboard (Neon → Drive → Neon restore; MongoDB TLS → restore), SendMQ HTTPS proxy trial + automatic run | All restored fixtures matched; Drive verified `.age` + `.age.json` sidecar matching manifest size. ([details](docs/validation.md#bukti-manual-16-desember-2026)) |
+| **Automated Live CI (2026-12-16)** | SQLite (concurrent writes), MySQL 8.4.13 (CLI + TLS worker), MariaDB 11.4.14 (CLI + TLS worker) | All passed in GitHub Actions Linux with native restore verification. ([details](docs/validation.md#automated-live-tests)) |
+| **Live Google Drive & SendMQ Staging (2026-12-16)** | CLI Drive drills (PostgreSQL 17, MongoDB 7, Neon 17, Supabase SQL Editor), staging dashboard (Neon → Drive → Neon restore; MongoDB TLS → restore), SendMQ HTTPS proxy trial + automatic run | All restored fixtures matched; Drive verified `.age` + `.age.json` sidecar matching manifest size. ([details](docs/validation.md#manual-evidence-december-16-2026)) |
 
 ### Reproducible Local Verification Commands
 

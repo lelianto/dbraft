@@ -1,38 +1,38 @@
-# Implementasi DBRaft Agent Recovery v0.1
+# DBRaft Agent Recovery v0.1 implementation
 
-Target rilis pertama adalah memulihkan satu agent support ke lingkungan baru, melanjutkan satu tiket dari checkpoint tersimpan, dan membuktikan bahwa drafnya memakai dokumen yang dipulihkan. Drill berjalan di CI dengan PostgreSQL, `age`, `rclone` local backend, dan fixture Go deterministik. Seluruh data uji dibuat saat test berjalan.
+The target of the first release is to recover one support agent to a new environment, continue one ticket from a stored checkpoint, and prove that its draft uses the recovered document. The drill runs in CI with PostgreSQL, `age`, the `rclone` local backend, and a deterministic Go fixture. All test data is created while the test runs.
 
-Cakupan v0.1 adalah CLI Linux, satu agent per database PostgreSQL khusus, dan dokumen lokal UTF-8 yang immutable. Target restore memakai major PostgreSQL yang sama. Model hosted, vector store, pemulihan lintas runtime, aktivasi produksi, dan retensi otomatis masuk fase berikutnya. Runtime fixture dimiliki repo agar perilaku checkpoint dan kontrak pengujiannya bisa dikontrol.
+The v0.1 scope is a Linux CLI, one agent per dedicated PostgreSQL database, and immutable local UTF-8 documents. The restore target uses the same PostgreSQL major version. Hosted models, vector stores, recovery across runtimes, production activation, and automatic retention belong to the next phase. The repository owns the fixture runtime so that checkpoint behavior and the test contract can be controlled.
 
-## 1. Kontrak runtime
+## 1. Runtime contract
 
-Simpan schema dan data fixture contoh di `examples/support-agent/`. Letakkan adapter Go yang dipakai CLI di `internal/agentrecovery/supportfixture/` dengan Go standard library dan `psql` melalui `postgres.Connection`. Simpan tabel dalam schema `support_agent` dan pakai ID eksplisit agar fixture tidak bergantung pada state sequence. Runner menerima konfigurasi dari operator. Prompt dan isi dokumen diperlakukan sebagai data, dan fixture menentukan langkah berikutnya lewat transisi eksplisit.
+Store the schema and example fixture data in `examples/support-agent/`. Place the Go adapter used by the CLI in `internal/agentrecovery/supportfixture/`, with the Go standard library and `psql` through `postgres.Connection`. Store tables in the `support_agent` schema and use explicit IDs so that the fixture does not depend on sequence state. The runner receives its configuration from the operator. Prompts and document contents are treated as data, and the fixture determines the next step through explicit transitions.
 
-| Data | Kontrak v0.1 |
+| Data | v0.1 contract |
 | --- | --- |
-| `agent_definition` | Satu baris berisi `agent_id`, `runtime_version`, `prompt`, `model_ref`, `policy_version`, dan `fixture_version`. Hanya `support-fixture/v1` dan kebijakan `draft-only/v1` yang dilayani. |
-| `documents` | `doc_id`, `sha256`, dan `bytes`. Dokumen dirujuk dari tiket lewat foreign key, disimpan sebagai `blobs/<sha256>.txt`, dan dibatasi 1 MiB per dokumen. |
-| `tickets` | Input tiket dan referensi dokumen. Semua tiket dalam DB fixture ikut dipulihkan. |
-| `checkpoints` | `ticket_id`, `step`, dan `revision`. Nilai `step` yang dipakai drill adalah `ready_to_draft`, `drafted`, dan `needs_review`. |
-| `tool_journal` | `action_id` unik, `ticket_id`, `tool`, dan status `prepared`, `succeeded`, atau `unknown`. Unique constraint memproteksi aksi yang sama per tiket dan revisi. |
-| `drafts` | `ticket_id`, `input_revision`, `citation_doc_id`, `citation_sha256`, dan teks draf. Unique constraint pada pasangan tiket dan revisi input. |
+| `agent_definition` | One row with `agent_id`, `runtime_version`, `prompt`, `model_ref`, `policy_version`, and `fixture_version`. Only `support-fixture/v1` and the `draft-only/v1` policy are served. |
+| `documents` | `doc_id`, `sha256`, and `bytes`. Documents are referenced from tickets through a foreign key, stored as `blobs/<sha256>.txt`, and limited to 1 MiB each. |
+| `tickets` | Ticket input and document references. All tickets in the fixture DB are restored. |
+| `checkpoints` | `ticket_id`, `step`, and `revision`. The `step` values used by the drill are `ready_to_draft`, `drafted`, and `needs_review`. |
+| `tool_journal` | A unique `action_id`, `ticket_id`, `tool`, and a status of `prepared`, `succeeded`, or `unknown`. A unique constraint protects the same action per ticket and revision. |
+| `drafts` | `ticket_id`, `input_revision`, `citation_doc_id`, `citation_sha256`, and the draft text. A unique constraint on the pair of ticket and input revision. |
 
-Publish dokumen dengan membuat file utuh dan memverifikasi digest sebelum transaksi DB mereferensikannya. Direktori corpus hanya bisa ditulis oleh publisher tepercaya. Publisher memakai pembuatan file immutable tanpa overwrite. Hapus blob dari disk hanya di luar v0.1 sehingga referensi yang masih terlihat oleh snapshot lama tetap valid.
+Publish a document by creating the complete file and verifying its digest before a DB transaction references it. Only a trusted publisher can write to the corpus directory. The publisher creates immutable files without overwriting. Deleting blobs from disk happens only outside v0.1, so that references still visible to an old snapshot stay valid.
 
-Ketika drill melanjutkan tiket, runner mengambil checkpoint yang diminta dan mengunci barisnya di transaksi. Untuk `ready_to_draft`, runner membaca teks dari blob hasil restore, menghitung digest, membuat draf deterministik, dan menyimpan draf serta perubahan checkpoint dalam satu transaksi. Retry untuk revisi yang sudah selesai membaca draf yang ada. Tiket dengan niat aksi eksternal `prepared` atau hasil `unknown` masuk `needs_review` dalam mode restore. Runtime fixture tidak memuat implementasi pengiriman email, pembayaran, atau webhook. Hasil aksi yang sudah tercatat `succeeded` tetap tersimpan dan tidak dijalankan ulang.
+When the drill continues a ticket, the runner takes the requested checkpoint and locks its row in a transaction. For `ready_to_draft`, the runner reads the text from the restored blob, computes the digest, creates a deterministic draft, and stores the draft and checkpoint change in one transaction. A retry for a completed revision reads the existing draft. A ticket with an external action intent of `prepared` or a result of `unknown` goes to `needs_review` in restore mode. The fixture runtime contains no implementation for sending email, payments, or webhooks. Actions already recorded as `succeeded` stay stored and are not run again.
 
-Urutan apply yang dipakai implementasi dan uji race:
+The apply order used by the implementation and race tests:
 
-1. Mulai transaksi dan `SELECT ... FOR UPDATE` checkpoint tiket. Seluruh penulis jurnal fixture mengambil lock baris checkpoint yang sama sebelum mengubah jurnal.
-2. Cari hasil untuk `input_revision` yang diminta. Jika draf sudah ada, kembalikan hasil tersimpan. Jika checkpoint sudah `needs_review` untuk revisi itu, kembalikan status tersebut. Revisi lain menghasilkan `checkpoint_conflict`.
-3. Untuk `ready_to_draft`, cek jurnal dan ubah ke `needs_review` jika ada aksi ambigu. Pertahankan revisi di status tersebut agar retry menghasilkan keputusan yang sama.
-4. Pada jalur draf, masukkan `drafts(ticket_id, input_revision, ...)` dan majukan checkpoint dari revisi `n` ke `n+1` dengan `UPDATE ... WHERE ticket_id = ... AND revision = ... AND step = 'ready_to_draft'`. Set `step = 'drafted'` dan pastikan tepat satu baris berubah. Commit sebelum emit hasil.
+1. Start a transaction and `SELECT ... FOR UPDATE` the ticket checkpoint. All writers of the fixture journal take the lock on the same checkpoint row before changing the journal.
+2. Look up the result for the requested `input_revision`. If the draft already exists, return the stored result. If the checkpoint is already `needs_review` for that revision, return that status. Another revision produces `checkpoint_conflict`.
+3. For `ready_to_draft`, check the journal and change to `needs_review` if there is an ambiguous action. Keep the revision in that status so that a retry produces the same decision.
+4. On the draft path, insert `drafts(ticket_id, input_revision, ...)` and advance the checkpoint from revision `n` to `n+1` with `UPDATE ... WHERE ticket_id = ... AND revision = ... AND step = 'ready_to_draft'`. Set `step = 'drafted'` and make sure that exactly one row changed. Commit before emitting the result.
 
-Pakai parameter `psql` yang dikutip sebagai literal atau input yang sudah tervalidasi untuk ID dan revisi. Gunakan query terpisah yang dijalankan melalui sesi yang sama selama transaksi. Jika CLI kehilangan hasil commit, retry dengan `ticket_id` dan `input_revision` yang sama akan membaca hasil yang sudah commit atau menyelesaikan transaksi yang belum pernah commit.
+Use `psql` parameters quoted as literals, or validated input, for IDs and revisions. Use separate queries run through the same session during the transaction. If the CLI loses the commit result, a retry with the same `ticket_id` and `input_revision` reads the committed result or completes a transaction that never committed.
 
-## 2. Perintah CLI dan konfigurasi
+## 2. CLI commands and configuration
 
-Usulan perintah baru berikut memakai argumen tunggal yang bisa langsung dipakai oleh test harness.
+The following proposed commands use single arguments that the test harness can use directly.
 
 ```bash
 dbraft agent backup -source-db support_src -corpus /srv/support/corpus
@@ -43,93 +43,93 @@ dbraft agent drill -target-db support_drill -dir /srv/drills/run-001 \
   -ticket-id T-100 -revision 7
 ```
 
-`backup`, `verify`, dan `restore` memakai `DBRAFT_REMOTE` yang dialokasikan khusus untuk bundle agent. CLI mengharuskan prefix remote khusus `agents-v1` sebagai segmen path terakhir dan menolak root remote. Gunakan `DBRAFT_AGE_RECIPIENT` dan key file atau keyring manifest yang sudah didukung. ID `agent-<32 karakter hex acak>` dibuat dengan `crypto/rand` dan dipakai sebagai nama `<id>.age`. Jalur by-ID mengambil objek dari remote yang dikonfigurasi operator.
+`backup`, `verify`, and `restore` use a `DBRAFT_REMOTE` allocated only to agent bundles. The CLI requires the dedicated `agents-v1` remote prefix as the last path segment and rejects a remote root. Use `DBRAFT_AGE_RECIPIENT` and the manifest key file or keyring that is already supported. The ID `agent-<32 random hex characters>` is created with `crypto/rand` and used as the name `<id>.age`. The by-ID path fetches objects from the remote configured by the operator.
 
-Sumber menggunakan konfigurasi libpq `PG*` yang ada. Target memakai `postgres.Connection{Prefix: "DBRAFT_TARGET_", Database: ...}` dengan environment seperti `DBRAFT_TARGET_PGHOST`, `DBRAFT_TARGET_PGPORT`, `DBRAFT_TARGET_PGUSER`, `DBRAFT_TARGET_PGPASSFILE`, dan `DBRAFT_TARGET_PGSSLROOTCERT`. Koneksi memakai `verify-full`. Provision target sebagai database baru pada server drill terisolasi. Jalankan restore dengan role terbatas tanpa superuser dan tanpa kredensial sumber. Direktori induk `-out` harus sudah ada, privat, dan di bawah kendali operator. Path `-out` sendiri wajib baru.
+The source uses the existing libpq `PG*` configuration. The target uses `postgres.Connection{Prefix: "DBRAFT_TARGET_", Database: ...}` with environment variables such as `DBRAFT_TARGET_PGHOST`, `DBRAFT_TARGET_PGPORT`, `DBRAFT_TARGET_PGUSER`, `DBRAFT_TARGET_PGPASSFILE`, and `DBRAFT_TARGET_PGSSLROOTCERT`. Connections use `verify-full`. Provision the target as a new database on an isolated drill server. Run the restore with a limited role that is not a superuser and has no source credentials. The parent directory of `-out` must already exist, be private, and be under operator control. The `-out` path itself must be new.
 
-Setiap perintah menulis satu objek JSON ke stdout saat sukses. Field umum adalah `schema`, `status`, dan `duration_ms`. `backup` mengembalikan `backup_id`, `captured_at`, dan `ciphertext_bytes`. `verify` mengembalikan `backup_id` dan `document_count`. `restore` mengembalikan `backup_id`, `ready_file`, dan `document_count`. `drill` mengembalikan `backup_id`, `ticket_id`, `input_revision`, `checkpoint`, `citation_id`, `citation_sha256`, dan `external_tool_calls`.
+Every command writes one JSON object to stdout on success. The common fields are `schema`, `status`, and `duration_ms`. `backup` returns `backup_id`, `captured_at`, and `ciphertext_bytes`. `verify` returns `backup_id` and `document_count`. `restore` returns `backup_id`, `ready_file`, and `document_count`. `drill` returns `backup_id`, `ticket_id`, `input_revision`, `checkpoint`, `citation_id`, `citation_sha256`, and `external_tool_calls`.
 
-Kegagalan memberi exit code `1` dan satu kode error tetap di stderr, misalnya `archive_unverified`, `bundle_invalid`, `target_not_empty`, atau `restore_commit_unknown`. Argumen invalid memakai exit code `2`. `needs_review` adalah hasil sukses drill untuk skenario yang memang mengharapkan review. Harness wajib menguji field `checkpoint` sesuai skenario. Pesan error dan laporan CI tidak membawa isi prompt, dokumen, password, atau path private key.
+A failure gives exit code `1` and one fixed error code on stderr, for example `archive_unverified`, `bundle_invalid`, `target_not_empty`, or `restore_commit_unknown`. Invalid arguments use exit code `2`. `needs_review` is a successful drill result for scenarios that expect a review. The harness must test the `checkpoint` field for each scenario. Error messages and CI reports do not carry prompt contents, documents, passwords, or private key paths.
 
-## 3. Format arsip
+## 3. Archive format
 
-Satu recovery point memakai satu TAR sebagai plaintext logis. `remote.Run` membungkusnya menjadi objek `.age` dan menerbitkan manifest `.age.json` yang sudah digunakan DBRaft. Seluruh metadata aplikasi berada di dalam ciphertext. Manifest luar tetap memakai format dan keyring yang ada.
+One recovery point uses one TAR as the logical plaintext. `remote.Run` wraps it into an `.age` object and publishes the `.age.json` manifest that DBRaft already uses. All application metadata is inside the ciphertext. The outer manifest keeps the existing format and keyring.
 
-| Entry TAR | Isi |
+| TAR entry | Contents |
 | --- | --- |
-| `bundle.json` | `schema: dbraft.agent/v1`, `backup_id`, `captured_at`, `postgres_major`, `runtime_version`, `policy_version`, digest dan ukuran dump, serta daftar `doc_id`, `sha256`, dan `bytes`. |
-| `db.dump` | Dump PostgreSQL custom format dari database khusus agent. |
-| `blobs/<sha256>.txt` | Satu file per digest unik yang disebut di `bundle.json`. |
+| `bundle.json` | `schema: dbraft.agent/v1`, `backup_id`, `captured_at`, `postgres_major`, `runtime_version`, `policy_version`, dump digest and size, and a list of `doc_id`, `sha256`, and `bytes`. |
+| `db.dump` | PostgreSQL custom format dump of the dedicated agent database. |
+| `blobs/<sha256>.txt` | One file per unique digest named in `bundle.json`. |
 
-Tulis `bundle.json` pertama, `db.dump` kedua, lalu blob berdasarkan urutan digest. Parser memakai allowlist entry dan membuat nama file sendiri dari digest yang tervalidasi. Terima regular files dengan ukuran persis sesuai metadata. Tolak symlink, hardlink, path absolut, path traversal, duplikat entry, blob ekstra atau hilang, versi schema tak dikenal, dan data tersisa setelah akhir TAR selain padding TAR yang valid. Validasi JSON menolak unknown field, duplicate key, dan nilai JSON kedua. Validasi digest berupa 64 karakter hex huruf kecil. Cocokkan ID bundle dengan `-id`.
+Write `bundle.json` first, `db.dump` second, then the blobs in digest order. The parser uses an entry allowlist and creates its own file names from validated digests. Accept regular files whose size exactly matches the metadata. Reject symlinks, hardlinks, absolute paths, path traversal, duplicate entries, extra or missing blobs, unknown schema versions, and data left after the end of the TAR other than valid TAR padding. JSON validation rejects unknown fields, duplicate keys, and a second JSON value. Digests are validated as 64 lowercase hex characters. Match the bundle ID with `-id`.
 
-Batas usulan awal adalah 1 MiB untuk JSON, maksimal 256 dokumen logis, 1 MiB per dokumen, 256 MiB untuk dump dan seluruh blob digabung, serta 258 MiB untuk plaintext TAR termasuk header dan padding. Terapkan batas plaintext selama download/dekripsi sebelum publikasi staging, selain batas ukuran per entry. Semua digest diverifikasi selama streaming. Fixture menguji input persis di batas dan satu byte lebih besar.
+The proposed initial limits are 1 MiB for the JSON, at most 256 logical documents, 1 MiB per document, 256 MiB for the dump and all blobs combined, and 258 MiB for the plaintext TAR including headers and padding. Apply the plaintext limit during download/decryption before publishing the staging data, in addition to the size limits per entry. All digests are verified while streaming. Fixtures test input exactly at the limit and one byte larger.
 
-## 4. Konsistensi backup dan publikasi
+## 4. Backup consistency and publication
 
-1. Buka sesi PostgreSQL `REPEATABLE READ READ ONLY`, panggil `pg_export_snapshot()` sebagai operasi snapshot pertama, dan catat timestamp server sebagai `captured_at`. Baca `server_version_num`, definisi agent, dan daftar blob dalam sesi itu. Gunakan akun backup baca saja.
-2. Tambah method export snapshot di `internal/postgres` yang memakai koneksi libpq dan `runDump` yang sudah ada. Jalankan `pg_dump --snapshot=<id>` dengan snapshot dari sesi yang tetap terbuka, ke file staging privat yang dibatasi ukurannya. Pakai custom format, tanpa owner, ACL, publication, atau subscription. Jalankan backup saat schema stabil selama v0.1. Selesaikan transaksi setelah `pg_dump` selesai. Jika sesi atau dump gagal, batalkan capture.
-3. Buka blob berdasarkan digest dari daftar snapshot, verifikasi ukuran dan hash saat membaca, lalu stream TAR melalui implementasi `backup.Source`. Gunakan private working directory untuk dump dan buka hanya regular file dalam corpus tepercaya. Metadata `captured_at` menggambarkan snapshot DB dengan dokumen immutable yang dirujuk snapshot itu.
-4. Panggil `remote.Run` dengan nama `<id>.age`. Reuse enkripsi `age`, upload melalui `rclone`, verifikasi read-back, dan penerbitan manifest bertanda tangan. Recovery point dianggap siap jika manifest yang cocok bisa diautentikasi dan ciphertext lulus verifikasi. Daftar mentah `remote.Catalog.List` juga bisa melihat ciphertext tanpa manifest, jadi daftar tersebut tidak boleh dipakai sebagai daftar recovery point siap pakai.
-5. Pada timeout setelah kemungkinan upload, laporkan ID percobaan di error terstruktur tanpa menyatakan status sukses. Operator bisa menjalankan `agent verify` untuk ID tersebut. Jika tak dapat diverifikasi, retry capture dengan ID baru. Biarkan objek parsial untuk pemeriksaan operator. Cleanup staging lokal pada pengembalian normal atau cancel. Direktori yang tertinggal setelah penghentian paksa diperlakukan sebagai data sensitif dan dibersihkan di host drill menurut umur direktori.
+1. Open a PostgreSQL `REPEATABLE READ READ ONLY` session, call `pg_export_snapshot()` as the first snapshot operation, and record the server timestamp as `captured_at`. Read `server_version_num`, the agent definition, and the blob list in that session. Use a read-only backup account.
+2. Add a snapshot export method in `internal/postgres` that uses the existing libpq connection and `runDump`. Run `pg_dump --snapshot=<id>`, with the snapshot from the session that stays open, to a private staging file with a size limit. Use the custom format, without owners, ACLs, publications, or subscriptions. Run backups while the schema is stable during v0.1. Finish the transaction after `pg_dump` completes. If the session or dump fails, cancel the capture.
+3. Open blobs by digest from the snapshot list, verify size and hash while reading, then stream the TAR through a `backup.Source` implementation. Use a private working directory for the dump and open only regular files in the trusted corpus. The `captured_at` metadata describes the DB snapshot with the immutable documents that the snapshot references.
+4. Call `remote.Run` with the name `<id>.age`. Reuse `age` encryption, upload through `rclone`, read-back verification, and publication of a signed manifest. A recovery point is considered ready if a matching manifest can be authenticated and the ciphertext passes verification. The raw `remote.Catalog.List` can also see ciphertext without a manifest, so that list must not be used as the list of ready recovery points.
+5. On a timeout after a possible upload, report the attempt ID in a structured error without stating success. The operator can run `agent verify` for that ID. If it cannot be verified, retry the capture with a new ID. Leave partial objects for the operator to inspect. Clean up local staging on a normal return or cancel. Directories left behind after a forced stop are treated as sensitive data and cleaned up on the drill host by directory age.
 
-Teruskan `context.Context` dari CLI ke query, dump, baca file, proses enkripsi, dan remote. Gunakan review unit untuk memastikan sesi snapshot ditutup, child process di-wait, dan dump plaintext tidak masuk remote pada semua jalur gagal.
+Pass `context.Context` from the CLI to queries, the dump, file reads, encryption processes, and the remote. Use unit review to make sure that the snapshot session is closed, the child process is waited for, and the plaintext dump does not reach the remote on any failure path.
 
-## 5. Verify, restore, dan drill
+## 5. Verify, restore, and drill
 
 ### Verify
 
-Pakai `remote.Catalog` by-ID untuk mengautentikasi manifest dan memeriksa ciphertext saat dekripsi. Tambahkan entry point `RestoreBounded` pada catalog yang memakai jalur dekripsi yang sama dan writer dengan limit byte. Pertahankan perilaku `Restore` yang lama untuk pemanggil yang sudah ada. Dekripsi ke staging privat, lanjutkan parsing TAR hanya setelah download, digest ciphertext, dan dekripsi berhasil. `agent verify` memeriksa struktur bundle dan seluruh hash tanpa menyentuh PostgreSQL target.
+Use `remote.Catalog` by ID to authenticate the manifest and check the ciphertext during decryption. Add a `RestoreBounded` entry point to the catalog that uses the same decryption path and a writer with a byte limit. Keep the old `Restore` behavior for existing callers. Decrypt to private staging, and continue to TAR parsing only after the download, ciphertext digest, and decryption succeed. `agent verify` checks the bundle structure and all hashes without touching the target PostgreSQL.
 
 ### Restore
 
-1. Reservasi direktori dengan `os.Mkdir` agar dua restore dengan `-out` sama tidak bisa berjalan bersama. Materialisasikan dan validasi bundle di sana sebelum mengubah target. Catat identitas tujuan dari konfigurasi operator dan gunakan PostgreSQL target khusus yang belum dipakai runtime.
-2. Gunakan `postgres.Connection.Restore` untuk memeriksa target kosong dan menerapkan dump dalam satu transaksi. Pada callback `RestoreSession`, cocokkan major target, satu definisi agent, runtime/policy version, serta daftar dokumen DB dengan manifest internal. Query rekonsiliasi menggunakan SQL tetap dan membaca kolom identitas berformat terbatas. Perbedaan memicu rollback sebelum commit.
-3. Setelah acknowledgement commit, hapus dump dan TAR dari staging, lalu terbitkan `READY.json` menggunakan `backup.Run` di direktori hasil restore. Pertahankan `bundle.json` dan blob privat untuk drill. Marker lokal berisi backup ID, digest `bundle.json`, versi, serta nama DB, OID DB, dan host/port hasil konfigurasi. `drill` memeriksa marker, konfigurasi target, dan invariannya sebelum menjalankan fixture.
-4. Jika restore gagal sebelum perubahan DB, hapus staging yang dibuat percobaan itu. Jika status commit ambigu atau publikasi marker gagal setelah commit, pertahankan material rekonsiliasi dalam direktori privat, tanpa marker kesiapan yang valid. Retry dengan DB dan direktori baru. Tidak ada `DROP` otomatis atas target yang dipilih operator.
+1. Reserve the directory with `os.Mkdir` so that two restores with the same `-out` cannot run together. Materialize and validate the bundle there before changing the target. Record the destination identity from the operator configuration, and use a dedicated target PostgreSQL that no runtime uses yet.
+2. Use `postgres.Connection.Restore` to check that the target is empty and apply the dump in one transaction. In the `RestoreSession` callback, match the target major version, the single agent definition, the runtime/policy version, and the DB document list with the internal manifest. The reconciliation query uses fixed SQL and reads identity columns with restricted formats. A difference triggers a rollback before the commit.
+3. After the commit is acknowledged, delete the dump and TAR from staging, then publish `READY.json` with `backup.Run` in the restore result directory. Keep `bundle.json` and the private blobs for the drill. The local marker contains the backup ID, `bundle.json` digest, version, and the DB name, DB OID, and configured host/port. `drill` checks the marker, target configuration, and invariants before running the fixture.
+4. If the restore fails before a DB change, delete the staging data created by that attempt. If the commit status is ambiguous or marker publication fails after the commit, keep the reconciliation material in the private directory without a valid readiness marker. Retry with a new DB and directory. There is no automatic `DROP` of a target selected by the operator.
 
-Provision target unik per percobaan dan batasi koneksi ke CI runner atau operator yang menjalankan drill. Reuse advisory transaction lock dari `postgres.Connection.Restore`, yang diambil sebelum pemeriksaan target kosong. Dua restore ke target yang sama akan memeriksa target secara serial. Setelah restore pertama commit, percobaan kedua melihat schema yang sudah terisi. Batasi durasi tunggu lewat context deadline.
+Provision a unique target per attempt and limit connections to the CI runner or operator running the drill. Reuse the advisory transaction lock from `postgres.Connection.Restore`, which is taken before the empty-target check. Two restores to the same target check the target serially. After the first restore commits, the second attempt sees a schema that is already filled. Limit the waiting time through the context deadline.
 
 ### Drill
 
-`agent drill` menjalankan adapter `support-fixture/v1` yang dikompilasi bersama binary. Bundle dan definisi agent tidak dapat memilih shell command, program, atau URL tool. Adapter hanya mengakses PostgreSQL target dan file corpus hasil restore. Output validasi cukup memuat ID, checkpoint, digest sitasi, dan hitungan aksi. Draf lengkap tetap di DB fixture supaya test bisa mencocokkan teks lewat query independen.
+`agent drill` runs the `support-fixture/v1` adapter compiled into the binary. The bundle and agent definition cannot select a shell command, program, or tool URL. The adapter accesses only the target PostgreSQL and the restored corpus files. Validation output needs only IDs, the checkpoint, the citation digest, and action counts. The full draft stays in the fixture DB so that tests can match the text through an independent query.
 
-## 6. Uji end-to-end sebagai gate rilis
+## 6. End-to-end tests as a release gate
 
-Tambahkan `tests/agent-recovery-drill.sh` ke [Go CI](../.github/workflows/ci.yml) setelah drill PostgreSQL yang sudah ada. Pakai pola TLS loopback dan temporary keys dari [restore-drill.sh](../tests/restore-drill.sh). Harness membuat dua cluster sementara dengan port, direktori data, dan password file berbeda. Build CLI dari checkout, gunakan `rclone` local remote terpisah, dan hapus fixture sandbox saat selesai. Fixture dan skenario tidak memerlukan API key atau provider cloud.
+Add `tests/agent-recovery-drill.sh` to [Go CI](../.github/workflows/ci.yml) after the existing PostgreSQL drill. Use the loopback TLS and temporary key pattern from [restore-drill.sh](../tests/restore-drill.sh). The harness creates two temporary clusters with different ports, data directories, and password files. Build the CLI from the checkout, use a separate `rclone` local remote, and delete the fixture sandbox when finished. The fixtures and scenarios need no API keys or cloud providers.
 
-### Jalur utama
+### Main path
 
-1. Seed `T-100` dengan checkpoint `ready_to_draft` revisi `7`, dokumen `DOC-1` berisi frasa unik sintetis, dan satu aksi lama berstatus `succeeded`. Tambah `T-200` dengan aksi kirim berstatus `prepared` untuk uji `needs_review`.
-2. Jalankan `agent backup`, baca ID dari JSON, dan periksa remote berisi pasangan `.age` dan `.age.json`. Assert header `age-encryption.org/v1` dan lakukan pencarian di remote untuk memastikan frasa canary plaintext tidak muncul.
-3. Hentikan cluster sumber dan pindahkan corpus sumber dari lokasi awal. Jalankan `verify`, `restore`, dan `drill` dalam proses baru yang hanya menerima konfigurasi target, remote, dan recovery keys. Pastikan sumber benar-benar tak dapat dijangkau.
-4. Query target langsung dengan `psql`. Assert `T-100` pindah ke `drafted`, ada tepat satu draf untuk revisi input `7`, teks memuat frasa yang hanya ada di `DOC-1`, dan digest sitasi cocok dengan hash yang dihitung harness dari dokumen fixture. Assert aksi lama tetap `succeeded` dan tidak ada record pengiriman baru.
-5. Jalankan ulang drill `T-100` dengan revisi yang sama. Assert row draf dan hash isinya sama. Jalankan drill `T-200`, assert checkpoint `needs_review`, draft count nol untuk tiket itu, dan jurnal pengiriman tidak bertambah.
-6. Simpan `backup_id`, waktu capture, durasi restore, durasi drill, checkpoint aktual, dan hasil assertion sebagai log JSON tersanitasi. Status sukses CI bergantung pada query dan assertion harness, selain exit code CLI.
+1. Seed `T-100` with a `ready_to_draft` checkpoint at revision `7`, document `DOC-1` with a unique synthetic phrase, and one old action with status `succeeded`. Add `T-200` with a send action in status `prepared` to test `needs_review`.
+2. Run `agent backup`, read the ID from the JSON, and check that the remote contains an `.age` and `.age.json` pair. Assert the `age-encryption.org/v1` header, and search the remote to make sure that the plaintext canary phrase does not appear.
+3. Stop the source cluster and move the source corpus from its original location. Run `verify`, `restore`, and `drill` in new processes that receive only the target configuration, remote, and recovery keys. Make sure that the source is truly unreachable.
+4. Query the target directly with `psql`. Assert that `T-100` moved to `drafted`, there is exactly one draft for input revision `7`, the text contains the phrase found only in `DOC-1`, and the citation digest matches the hash that the harness computed from the fixture document. Assert that the old action stays `succeeded` and there is no new send record.
+5. Run the `T-100` drill again with the same revision. Assert that the draft row and content hash are the same. Run the `T-200` drill, and assert a `needs_review` checkpoint, a draft count of zero for that ticket, and no additions to the send journal.
+6. Store `backup_id`, capture time, restore duration, drill duration, the actual checkpoint, and assertion results as a sanitized JSON log. The CI success status depends on the harness queries and assertions, in addition to CLI exit codes.
 
-### Matriks kegagalan
+### Failure matrix
 
-| Skenario | Level | Bukti yang wajib dicek |
+| Scenario | Level | Evidence to check |
 | --- | --- | --- |
-| Ciphertext diubah, manifest dipalsukan, manifest hilang, atau identity salah | E2E | `verify` dan `restore` gagal, DB target kosong, dan tidak ada `READY.json`. Setiap varian memakai salinan remote dan target tersendiri. |
-| Dump gagal atau satu blob sumber hilang, berubah, atau melebihi batas | E2E | Backup gagal sebelum manifest dipublikasikan dan canary tidak muncul di remote. |
-| Upload terputus setelah ciphertext mulai dikirim | Integrasi remote | CLI mengembalikan error. ID percobaan yang hanya punya ciphertext ditolak oleh `agent verify`. Retry dengan ID baru tetap bisa dipulihkan. |
-| Blob ekstra, traversal, link, entry duplikat, JSON duplicate key, atau TAR berlebih | Unit | Parser menolak sebelum menulis ke luar staging dan sebelum restore DB. |
-| Update checkpoint terjadi antara pembacaan daftar blob dan `pg_dump` | Integrasi PostgreSQL | Inventaris dan dump tetap berasal dari snapshot yang sama. Sinkronkan writer dengan barrier test, bukan fixed sleep. |
-| Manifest internal berbeda dari hasil query dump yang valid | E2E | Buat bundle uji dengan hash TAR valid tetapi referensi DB dan daftar dokumen berbeda. Jalankan pipeline upload nyata, lalu assert transaksi target rollback dan marker absen. |
-| Target berisi tabel sentinel, output sudah ada, atau dua restore berebut target | E2E | Sentinel dan direktori lama utuh. Untuk target kosong yang diperebutkan, maksimal satu restore lulus dan tepat satu marker siap. |
-| Cancel sebelum commit dan acknowledgement commit hilang | Integrasi | Cancel sebelum commit meninggalkan target kosong. Setelah acknowledgement hilang, CLI melaporkan hasil ambigu dan marker kesiapan absen. Gunakan fault injection test pada boundary commit. |
-| Aksi eksternal `prepared` atau `unknown` | E2E | Checkpoint `needs_review`, aksi eksternal nol, dan retry mempertahankan status review. |
+| Changed ciphertext, forged manifest, missing manifest, or wrong identity | E2E | `verify` and `restore` fail, the target DB is empty, and there is no `READY.json`. Each variant uses its own copy of the remote and target. |
+| The dump fails, or one source blob is missing, changed, or over the limit | E2E | The backup fails before a manifest is published, and the canary does not appear in the remote. |
+| The upload is interrupted after ciphertext started sending | Remote integration | The CLI returns an error. An attempt ID that has only ciphertext is rejected by `agent verify`. A retry with a new ID can still be restored. |
+| Extra blob, traversal, link, duplicate entry, JSON duplicate key, or oversized TAR | Unit | The parser rejects it before writing outside staging and before the DB restore. |
+| A checkpoint update happens between reading the blob list and `pg_dump` | PostgreSQL integration | The inventory and dump still come from the same snapshot. Synchronize the writer with a test barrier, not a fixed sleep. |
+| The internal manifest differs from the query result of a valid dump | E2E | Create a test bundle with valid TAR hashes but different DB references and document lists. Run the real upload pipeline, then assert that the target transaction rolls back and the marker is absent. |
+| The target contains a sentinel table, the output already exists, or two restores compete for a target | E2E | The sentinel and old directory are intact. For a contested empty target, at most one restore passes and exactly one marker is ready. |
+| Cancel before the commit, and a lost commit acknowledgement | Integration | A cancel before the commit leaves the target empty. After a lost acknowledgement, the CLI reports an ambiguous result and the readiness marker is absent. Use a fault injection test at the commit boundary. |
+| External action `prepared` or `unknown` | E2E | A `needs_review` checkpoint, zero external actions, and a retry keeps the review status. |
 
-Sebelum merge, jalankan `go test ./...`, `go vet ./...`, `bash tests/restore-drill.sh`, dan `bash tests/agent-recovery-drill.sh`. Go CI tetap menjalankan race detector. Jalankan drill agent dua kali dari workspace bersih untuk memeriksa bahwa fixture mandiri dan kunci uji tidak bocor. Simpan bukti rilis sebagai log test tersanitasi.
+Before merging, run `go test ./...`, `go vet ./...`, `bash tests/restore-drill.sh`, and `bash tests/agent-recovery-drill.sh`. Go CI still runs the race detector. Run the agent drill twice from a clean workspace to check that the fixture is self-contained and test keys do not leak. Store release evidence as sanitized test logs.
 
-## 7. Urutan PR
+## 7. PR order
 
-| PR | Perubahan | Gate merge |
+| PR | Changes | Merge gate |
 | --- | --- | --- |
-| 1 | Schema, runner support fixture, corpus immutable, transisi checkpoint, dan unique constraints. | Verifikasi dengan PostgreSQL nyata untuk dua worker yang mengambil tiket dan retry revisi yang sama. |
-| 2 | Snapshot export di `internal/postgres`, format TAR di `internal/agentrecovery`, dan wiring `agent backup` serta `agent verify` di `internal/cli`. | Snapshot race test, parser negatif, remote read-back, dan verifikasi backup lama tetap lulus. |
-| 3 | `agent restore` dan `agent drill`, marker kesiapan, transaksi rekonsiliasi, dan harness CI. | Jalur sumber mati, rollback, target terisi, dan aksi ambigu lulus di CI. |
-| 4 | Tambah sumber object storage versioned dan adapter satu runtime eksternal. | Adapter dapat memulihkan fixture yang sama dan menyatakan cakupan checkpoint, compatibility, serta batas aksi eksternal. |
+| 1 | Schema, support fixture runner, immutable corpus, checkpoint transitions, and unique constraints. | Verification with a real PostgreSQL for two workers that take a ticket and retry the same revision. |
+| 2 | Snapshot export in `internal/postgres`, TAR format in `internal/agentrecovery`, and wiring of `agent backup` and `agent verify` in `internal/cli`. | Snapshot race test, negative parser tests, remote read-back, and verification of old backups still pass. |
+| 3 | `agent restore` and `agent drill`, readiness marker, reconciliation transaction, and CI harness. | The stopped-source path, rollback, filled target, and ambiguous actions pass in CI. |
+| 4 | Add a versioned object storage source and an adapter for one external runtime. | The adapter can recover the same fixture and states its checkpoint coverage, compatibility, and external action limits. |
 
-PR 1–3 menghasilkan demo yang bisa diuji tanpa akun cloud. Setelah itu, gunakan manifest berisi banyak artefak jika ukuran atau kebutuhan restore parsial menuntutnya. Syarat desain berikutnya adalah publikasi manifest induk setelah semua referensi objek siap dan retensi yang memahami dependensi antar-arsip.
+PRs 1–3 produce a demo that can be tested without a cloud account. After that, use a manifest with multiple artifacts if size or partial restore needs require it. The next design requirements are publication of a parent manifest after all object references are ready, and retention that understands dependencies between archives.

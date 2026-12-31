@@ -6,7 +6,7 @@ Run `dbraft serve`. The default listen address is `127.0.0.1:8080`. Configure Se
 
 Use one worker process per database and keep its state on a persistent local filesystem. The worker takes an exclusive lock on the state directory. SendMQ requests get `202` after the execution record is persisted. A duplicate gets `202` during execution or the saved successful record afterward. A different execution gets `503` while the worker is busy. Dashboard-initiated backups run synchronously.
 
-Set `DBRAFT_COMPRESSION` and optional `DBRAFT_COMPRESSION_LEVEL` to configure exports before encryption. The worker validates the setting during startup. [Backup compression](configuration.md#backup-compression)
+Set `DBRAFT_COMPRESSION` and optional `DBRAFT_COMPRESSION_LEVEL` to configure exports before encryption. The worker validates the setting during startup. [Backup compression](configuration.md#compression)
 
 On startup, the worker reconciles interrupted SendMQ executions using their original execution IDs. It records success for a verified archive and manifest, or reruns an export when the persisted record proves upload never started and both remote objects are absent. Partial, invalid, inaccessible, or uncertain upload state causes that execution to fail closed. Older records without an upload marker require a valid remote archive or manual reconciliation. A failed replay returns `409`. Inspect the worker history and remote folder before starting a new execution after failure. Synchronous executions that were interrupted remain visible in the stalled alert list.
 
