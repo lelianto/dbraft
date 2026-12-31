@@ -1,6 +1,6 @@
 "use client";
 
-import {useState} from "react";
+import {useState, type CSSProperties} from "react";
 import {CircleCheck} from "lucide-react";
 
 const examples = [
@@ -27,9 +27,9 @@ const examples = [
 export function LandingWorkflow() {
   const [selected, setSelected] = useState(0);
   const {title, label, steps} = examples[selected];
-  return <figure className="landing-diagram stage" aria-label="Interactive DBRaft workflow examples">
+  return <figure className="landing-diagram stage" aria-label="Interactive DBRaft workflow examples" data-motion="">
     <div className="landing-diagram-toolbar">
-      <div className="landing-workflow-picker" role="group" aria-label="Workflow example">
+      <div className="landing-workflow-picker" role="group" aria-label="Workflow example" style={{"--selected": selected} as CSSProperties}>
         {examples.map(({name}, index) => <button type="button" key={name} aria-pressed={selected === index}
           onClick={() => setSelected(index)}>{name}</button>)}
       </div>
@@ -37,9 +37,10 @@ export function LandingWorkflow() {
     </div>
     <div className="landing-diagram-detail" aria-live="polite">
       <div className="landing-diagram-source"><h2>{title}</h2><p>{label}</p></div>
-      <ol>
-        {steps.map(([name, description], index) => <li key={name}>
+      <ol key={selected}>
+        {steps.map(([name, description], index) => <li key={name} style={{"--step": index} as CSSProperties}>
           <span className="landing-step-number" aria-hidden="true">{index === steps.length - 1 ? <CircleCheck size={20}/> : index + 1}</span>
+          {index < steps.length - 1 && <span className="landing-step-link" aria-hidden="true"><i/></span>}
           <div><strong>{name}</strong><p>{description}</p></div>
         </li>)}
       </ol>

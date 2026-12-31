@@ -61,7 +61,7 @@
 .dashboard-nav a[aria-current="page"] svg { color: var(--raft-accent); }
 
 .dashboard-menu { display: contents; }
-.icon-button.menu-toggle, .menu-settings { display: none; }
+.icon-button.menu-toggle, .menu-settings, .menu-backdrop { display: none; }
 
 /* On small screens the sidebar becomes a sticky header, like the landing page, with its links in a menu. */
 @media (max-width: 760px) {
@@ -76,6 +76,7 @@
     overflow: visible;
     padding: 0 8px 0 16px;
     background: transparent;
+    transition: background-color .35s ease-out, box-shadow .35s ease-out, backdrop-filter .35s ease-out;
   }
   .dashboard-sidebar[data-scrolled="true"] {
     background: color-mix(in srgb, var(--raft-background) 92%, transparent);
@@ -90,7 +91,7 @@
     position: absolute;
     top: 100%;
     inset-inline: 0;
-    display: none;
+    display: flex;
     flex-direction: column;
     gap: 14px;
     max-height: calc(100dvh - 64px);
@@ -100,8 +101,13 @@
     border-radius: 0 0 28px 28px;
     background: var(--raft-background);
     box-shadow: 0 24px 40px rgb(0 0 0 / 12%);
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-14px);
+    transition: opacity .25s ease-out, transform .5s var(--ease-spring), visibility .25s;
   }
-  [data-menu-open="true"] .dashboard-menu { display: flex; }
+  [data-menu-open="true"] .dashboard-menu { visibility: visible; opacity: 1; pointer-events: auto; transform: none; }
   .dashboard-nav { gap: 14px; }
   .dashboard-nav a, .sidebar-changelog { min-height: 46px; font-size: 1rem; }
   .dashboard-nav a[aria-current="page"] { background: var(--raft-stage); box-shadow: none; }
@@ -110,5 +116,6 @@
   .menu-settings .picker-value { margin-right: auto; }
   /* Keep notifications off the menu button. */
   [data-sonner-toaster][data-y-position="top"] { top: 72px !important; }
-  .menu-backdrop { position: fixed; inset: 0; z-index: 25; background: rgb(16 37 43 / 42%); }
+  .menu-backdrop { position: fixed; inset: 0; z-index: 25; display: block; visibility: hidden; background: rgb(16 37 43 / 42%); opacity: 0; transition: opacity .3s ease-out, visibility .3s; }
+  [data-menu-open="true"] .menu-backdrop { visibility: visible; opacity: 1; }
 }

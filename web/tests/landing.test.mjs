@@ -136,7 +136,7 @@ test("public landing leaves the dashboard and connection data protected", {timeo
     assert.equal(await header.evaluate(element => getComputedStyle(element).backgroundColor), "rgba(0, 0, 0, 0)");
     await page.evaluate(() => window.scrollTo(0, 500));
     await page.waitForFunction(() => window.scrollY >= 400 && document.querySelector(".landing-header").dataset.scrolled === "true");
-    assert.notEqual(await header.evaluate(element => getComputedStyle(element).backgroundColor), "rgba(0, 0, 0, 0)");
+    await page.waitForFunction(() => getComputedStyle(document.querySelector(".landing-header")).backgroundColor !== "rgba(0, 0, 0, 0)");
     assert.equal(await page.locator(".landing-header").evaluate(header => header.getBoundingClientRect().top), 0);
     assert.equal(await page.getByRole("heading", {level: 1}).evaluate(heading => getComputedStyle(heading).fontWeight), "500");
     const examples = [
@@ -153,9 +153,47 @@ test("public landing leaves the dashboard and connection data protected", {timeo
       }
     }
     await page.setViewportSize({width: 390, height: 844});
-    await page.getByRole("button", {name: "Copy command"}).click();
-    await page.getByText("Command copied", {exact: true}).waitFor();
-    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "dbraft postgres -output backups/postgres.dump");
+    for (const [name, command] of [["Copy install command", "npm install -g @dbraft/cli@next"],
+      ["Copy export command", "dbraft postgres -output backups/postgres.dump"]]) {
+      await page.getByRole("button", {name}).click();
+      await page.getByText("Command copied", {exact: true}).first().waitFor();
+      await page.waitForFunction(async expected => await navigator.clipboard.readText() === expected, command);
+    }
+    // Every block plays when it scrolls into view, comes to rest within five seconds, and rewinds once it has left.
+    const active = selector => page.locator(selector).evaluate(element => element.getAnimations({subtree: true})
+      .filter(animation => animation instanceof CSSAnimation && animation.timeline === document.timeline && animation.playState === "running").length);
+    const blocks = [".landing-diagram", ".landing-commands", ".landing-engines ul", ".landing-capabilities article:nth-child(1)",
+      ".landing-capabilities article:nth-child(2)", ".landing-capabilities article:nth-child(3)", ".landing-handoff"];
+    for (const block of blocks) {
+      const target = page.locator(block);
+      const state = value => page.waitForFunction(([selector, expected]) => document.querySelector(selector).dataset.motion === expected, [block, value]);
+      // Leave the block behind first, toward whichever end of the page is farther away.
+      await target.evaluate(element => {
+        const middle = element.getBoundingClientRect().top + window.scrollY;
+        window.scrollTo({top: middle > document.documentElement.scrollHeight / 2 ? 0 : document.documentElement.scrollHeight, behavior: "instant"});
+      });
+      await state("ready");
+      await target.evaluate(element => element.scrollIntoView({block: "center", behavior: "instant"}));
+      await state("play");
+    }
+    await page.waitForTimeout(4800);
+    for (const block of blocks) assert.equal(await active(block), 0, block + " comes to rest");
+    await page.locator(".landing-diagram").scrollIntoViewIfNeeded();
+    await page.getByRole("button", {name: "Migration", exact: true}).click();
+    await page.getByRole("button", {name: "Backup", exact: true}).click();
+    assert.ok(await active(".landing-diagram") > 0, "a chosen example plays");
+    await page.emulateMedia({reducedMotion: "reduce"});
+    await page.getByRole("button", {name: "Recovery", exact: true}).click();
+    assert.equal(await active(".landing-diagram"), 0, "reduced motion shows the finished steps at once");
+    const overlaps = await page.locator(".landing-step-link").evaluateAll(links => links.filter(link => {
+      const line = link.getBoundingClientRect();
+      return [...document.querySelectorAll(".landing-diagram li")].some(tile => {
+        const box = tile.getBoundingClientRect();
+        return Math.min(line.right, box.right) - Math.max(line.left, box.left) > 1 && Math.min(line.bottom, box.bottom) - Math.max(line.top, box.top) > 1;
+      });
+    }).length);
+    assert.equal(overlaps, 0, "connector lines stay between the tiles");
+    await page.emulateMedia({reducedMotion: "no-preference"});
     await page.getByRole("link", {name: /Explore Context Timeline/}).click();
     await page.waitForURL("**/#local-agents");
     const section = page.getByRole("region", {name: "Keep your context when you switch coding agents"});
