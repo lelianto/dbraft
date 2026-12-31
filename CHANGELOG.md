@@ -5,6 +5,7 @@
 - Added opt-in scheduled restore drills for standalone PostgreSQL and SQLite workers. Overview and Recovery show the latest result, backup age, and drill duration. Optional RPO and RTO objectives raise alerts, and failed drills record a non-sensitive reason. PostgreSQL drills refuse to run on the source instance. Retention protects the last successfully restored backup.
 - Added Context Timeline for local Codex and Claude Code sessions. Browse Git-linked checkpoints and local test results, or use read-only MCP to prepare a handoff. [Context Timeline setup](https://github.com/lelianto/dbraft/blob/main/docs/context-quickstart.md)
 - Added a prerelease of the CLI on npm. Install it with `npm install @dbraft/cli@next`. Context Timeline is also listed in the MCP Registry.
+- The homepage now shows how to install the CLI from npm, with short animations that explain backup, scheduling, and cutover. Headers, dropdowns, dialogs, and the mobile menu move more smoothly. All animations respect the reduced motion setting.
 
 ## v0.6.0 (2026-12-26)
 

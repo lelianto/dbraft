@@ -6,7 +6,8 @@ export function useScrolled() {
   const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
-    const update = () => setScrolled(window.scrollY > 0);
+    // Separate thresholds keep the header from flickering around the top of the page.
+    const update = () => setScrolled(current => window.scrollY > (current ? 2 : 16));
     update();
     window.addEventListener("scroll", update, {passive: true});
     return () => window.removeEventListener("scroll", update);
