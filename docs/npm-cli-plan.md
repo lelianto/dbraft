@@ -23,7 +23,7 @@ npm pack --ignore-scripts "$stage/cli"
 node --test npm/cli.test.mjs
 ```
 
-Uji membuat tarball launcher dan binary platform, memasang keduanya di proyek kosong dengan `--offline --ignore-scripts`, lalu memakai `node_modules/.bin/dbraft` untuk membuat checkpoint dan memanggil MCP. Build platform menghasilkan checksum SHA-256 sebagai bahan verifikasi rilis. Paket launcher membawa `llms.txt` dan kandidat `server.json` dengan versi yang sama. Untuk menggunakan prarilis yang sudah terbit, jalankan `npm install --save-dev --save-exact @dbraft/cli@0.7.0-rc.1`.
+Uji membuat tarball launcher dan binary platform, memasang keduanya di proyek kosong dengan `--offline --ignore-scripts`, lalu memakai `node_modules/.bin/dbraft` untuk membuat checkpoint dan memanggil MCP. Build platform menghasilkan checksum SHA-256 sebagai bahan verifikasi rilis. Paket launcher membawa `llms.txt` dan kandidat `server.json` dengan versi yang sama. Untuk menggunakan prarilis yang sudah terbit, jalankan `npm install --save-dev --save-exact @dbraft/cli@0.7.0-rc.3`.
 
 ## Discovery untuk coding agent
 

@@ -16,7 +16,7 @@
       "status": "prerelease",
       "guide": "https://github.com/lelianto/dbraft/blob/main/docs/npm-cli-plan.md",
       "distTag": "next",
-      "version": "0.7.0-rc.1",
+      "version": "0.7.0-rc.3",
       "url": "https://www.npmjs.com/package/@dbraft/cli"
     }
   }
