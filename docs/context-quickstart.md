@@ -1,10 +1,10 @@
-# Backup dan handoff konteks coding agent
+# Coding agent context backup and handoff
 
-DBRaft dapat menangkap checkpoint dari transcript JSONL lokal Claude Code dan Codex, mengaitkannya ke task dan worktree Git, dan membuat handoff Markdown untuk sesi baru di agent lain. Backup remote memakai segmen gzip terenkripsi dan manifest DBRaft. [Analisis kebutuhan dan rancangan](coding-agent-context-timeline.md)
+DBRaft can capture checkpoints from local Claude Code and Codex JSONL transcripts, link them to a task and Git worktree, and create a Markdown handoff for a new session in another agent. Remote backups use encrypted gzip segments and DBRaft manifests. [Requirements analysis and design](coding-agent-context-timeline.md)
 
-## Persiapan
+## Preparation
 
-Jalankan CLI di Linux atau WSL. Gunakan Git repo yang sudah memiliki commit dan direktori privat di luar checkout untuk state serta file handoff. Default state adalah `dbraft-context` di direktori konfigurasi pengguna. Untuk memilih lokasi berbeda, atur `DBRAFT_CONTEXT_DIR` ke path absolut dengan direktori induk yang sudah ada. Gunakan permission `0700` untuk direktori output. Di WSL simpan state dan handoff di filesystem Linux agar permission tersebut berlaku.
+Run the CLI on Linux or WSL. Use a Git repository that already has a commit, and a private directory outside the checkout for state and handoff files. The default state is `dbraft-context` in the user configuration directory. To choose another location, set `DBRAFT_CONTEXT_DIR` to an absolute path whose parent directory already exists. Use permission `0700` for the output directory. On WSL, keep state and handoffs on the Linux filesystem so that these permissions apply.
 
 ```bash
 export DBRAFT_CONTEXT_DIR="$HOME/.dbraft-context"
@@ -12,27 +12,27 @@ mkdir -m 700 "$HOME/dbraft-handoffs"
 dbraft context init
 ```
 
-Salin `project_id` dari output. Gunakan ID yang sama saat memulihkan arsip atau menghubungkan clone repo lain. DBRaft membedakan worktree berdasarkan lokasi checkout dan menolak transcript yang mengarah ke worktree lain. Untuk capture lewat WSL, jalankan coding agent pada worktree di lingkungan WSL yang sama. Pilih file `.jsonl` milik sesi yang relevan, tanpa memasukkan folder auth atau konfigurasi agent.
+Copy `project_id` from the output. Use the same ID when you restore an archive or connect another clone of the repository. DBRaft tells worktrees apart by checkout location and rejects transcripts that point to another worktree. To capture through WSL, run the coding agent on a worktree in the same WSL environment. Select the `.jsonl` file of the relevant session, without including the agent's auth or configuration folders.
 
-## Context Timeline di dashboard
+## Context Timeline in the dashboard
 
-Buka **Agents → Context Timeline** di dashboard. Pilih proyek, filter checkpoint berdasarkan agent dan bulan UTC, cari teks evidence, atau buka checkpoint dan salin pratinjau Markdown untuk agent tujuan. Menu dapat digunakan tanpa database yang terdaftar. Pratinjau membaca arsip yang sudah tersimpan dan tidak membuat ID handoff baru. Gunakan `dbraft context handoff` bila sesi berikutnya akan ditautkan lewat `-from-handoff`.
+Open **Agents → Context Timeline** in the dashboard. Select a project, filter checkpoints by agent and UTC month, search evidence text, or open a checkpoint and copy the Markdown preview for the target agent. The menu works without a registered database. The preview reads the stored archive and does not create a new handoff ID. Use `dbraft context handoff` if the next session will be linked with `-from-handoff`.
 
-Pada dashboard self-hosted, atur `DBRAFT_CONTEXT_DIR` ke direktori privat yang sama dengan CLI. Dashboard menjalankan binary `DBRAFT_LOCAL_BINARY` atau `dbraft` dari PATH. Pada mode Google Workspaces, dashboard membaca subdirektori `context` milik workspace terautentikasi. Operator dapat memulihkan arsip untuk workspace yang tepat melalui CLI, dengan `DBRAFT_CONTEXT_DIR` menunjuk ke direktori tersebut. Checkpoint baru, backup terenkripsi, dan pengambilan arsip tetap tersedia dari CLI.
+On a self-hosted dashboard, set `DBRAFT_CONTEXT_DIR` to the same private directory as the CLI. The dashboard runs the `DBRAFT_LOCAL_BINARY` binary or `dbraft` from PATH. In Google Workspaces mode, the dashboard reads the `context` subdirectory of the authenticated workspace. An operator can restore an archive for the right workspace through the CLI, with `DBRAFT_CONTEXT_DIR` pointing to that directory. New checkpoints, encrypted backups, and archive pulls remain available from the CLI.
 
-## Claude Code ke Codex dan kembali
+## Claude Code to Codex and back
 
-Jalankan dari worktree tempat task sedang dikerjakan.
+Run these commands from the worktree where the task is in progress.
 
 ```bash
 dbraft context checkpoint -project "$project" -task DBR-42 \
   -source claude-code -session "$claude_jsonl" \
-  -goal 'Perbaiki restore di Windows' -next 'Periksa hasil test dari jalur yang mengandung spasi'
+  -goal 'Fix restore on Windows' -next 'Check the test result for paths that contain spaces'
 dbraft context handoff -project "$project" -checkpoint "$claude_checkpoint" \
   -target codex -out "$HOME/dbraft-handoffs/dbr-42-codex.md"
 ```
 
-Buka sesi Codex baru di worktree yang sama dan berikan isi Markdown sebagai pesan pengguna. Setelah Codex bekerja, pilih file sesi Codex. Gunakan `handoff_id` dari perintah sebelumnya untuk menjaga hubungan kedua sesi.
+Open a new Codex session in the same worktree and provide the Markdown content as a user message. After Codex has worked on the task, select the Codex session file. Use the `handoff_id` from the previous command to keep the two sessions linked.
 
 ```bash
 dbraft context checkpoint -project "$project" -task DBR-42 \
@@ -41,7 +41,7 @@ dbraft context handoff -project "$project" -checkpoint "$codex_checkpoint" \
   -target claude-code -out "$HOME/dbraft-handoffs/dbr-42-claude.md"
 ```
 
-Paket mencantumkan commit dasar, tujuan, langkah yang tercatat, dan bukti dari sesi yang terhubung. Bila checkout berubah sejak capture, paket menandainya. `-mode review` menambahkan daftar perubahan Git yang masih muat. `-max-bytes` mengontrol ukuran Markdown, dengan default 8 KiB. Isi transcript yang dikenal disaring dari beberapa pola secret. Tetap tinjau paket sebelum mengirimkannya ke provider lain.
+The package lists the base commit, goal, recorded steps, and evidence from the linked sessions. If the checkout has changed since the capture, the package says so. `-mode review` adds the list of Git changes that still fits. `-max-bytes` controls the Markdown size, with a default of 8 KiB. Recognized transcript content is filtered for several secret patterns. Still review the package before sending it to another provider.
 
 ```bash
 dbraft context timeline -project "$project" -task DBR-42 -month 2026-12
@@ -49,11 +49,11 @@ dbraft context search -project "$project" -task DBR-42 -worktree "$worktree" -qu
 dbraft context show -project "$project" -checkpoint "$checkpoint" -event "$event"
 ```
 
-Handoff historis selalu memakai riwayat sampai checkpoint yang dipilih. `show` dapat membuka bukti dari pasangan ID checkpoint dan event di dalam Markdown.
+A historical handoff always uses the history up to the selected checkpoint. `show` can open evidence from a checkpoint ID and event ID pair in the Markdown.
 
-## Simpan hasil tes lokal sebelum pindah agent
+## Save local test results before switching agents
 
-Gunakan project dan task yang sama dengan checkpoint sesi. DBRaft menjalankan perintah setelah `--` secara langsung dari direktori saat ini.
+Use the same project and task as the session checkpoint. DBRaft runs the command after `--` directly from the current directory.
 
 ```bash
 dbraft context run -project "$project" -task DBR-42 -- go test ./...
@@ -62,15 +62,15 @@ dbraft context handoff -project "$project" -checkpoint "$run_checkpoint" \
   -target codex -out "$HOME/dbraft-handoffs/dbr-42-tests.md"
 ```
 
-Salin `checkpoint_id` dari JSON hasil `run`, termasuk saat tes gagal. Output proses tampil di stderr. Stdout berisi JSON checkpoint, dan status keluar DBRaft mengikuti perintah setelah checkpoint tersimpan. Argumen yang ditampilkan disaring dan dibatasi 512 byte. Hindari menaruh kredensial dalam argumen. Output tes dan isi file hanya dipakai saat eksekusi atau untuk menghitung sidik jari. Arsip menyimpan metadata dan sidik jari dalam checkpoint terkompresi.
+Copy `checkpoint_id` from the JSON output of `run`, including when the test fails. Process output appears on stderr. Stdout contains the checkpoint JSON, and DBRaft's exit status follows the command after the checkpoint is saved. Displayed arguments are filtered and limited to 512 bytes. Avoid putting credentials in arguments. Test output and file contents are used only during execution or to compute fingerprints. The archive stores metadata and fingerprints in a compressed checkpoint.
 
-`handoff` membandingkan sidik jari dengan worktree asal. Git HEAD, perubahan staged dan unstaged yang terlihat di Git, serta isi file untracked yang tidak diabaikan masuk cakupan. Batas isi untracked adalah 128 MiB. Perbandingan memakai kondisi sebelum dan sesudah proses dan dapat melewatkan perubahan yang sempat terjadi lalu dikembalikan. File ignored, environment, layanan eksternal, dan isi checkout submodule berada di luar cakupan. Hasil lama tetap menunjukkan exit code aslinya. Pratinjau dashboard dan MCP menandai bahwa kondisi saat ini belum diperiksa.
+`handoff` compares the fingerprints with the source worktree. The scope covers Git HEAD, staged and unstaged changes visible to Git, and the contents of untracked files that are not ignored. Untracked content is limited to 128 MiB. The comparison uses the state before and after the process and can miss changes that were made and then reverted. Ignored files, the environment, external services, and submodule checkout contents are out of scope. Old results keep their original exit code. The dashboard and MCP previews state that the current condition has not been checked.
 
-## MCP baca-saja
+## Read-only MCP
 
-Jalankan `dbraft mcp -project "$project" -task DBR-42` sebagai server stdio dari client MCP. Gunakan path absolut ke binary atau launcher npm yang sudah dipasang. Jika agent dijalankan dari WSL, tambahkan server pada client yang berjalan di lingkungan WSL yang sama. Proyek wajib dipilih saat server diluncurkan. Flag `-task` dan `-worktree` dapat mempersempit akses.
+Run `dbraft mcp -project "$project" -task DBR-42` as a stdio server from an MCP client. Use the absolute path to the binary or to the installed npm launcher. If the agent runs in WSL, add the server to a client that runs in the same WSL environment. A project must be selected when the server starts. The `-task` and `-worktree` flags can narrow the access.
 
-Contoh konfigurasi client dengan launcher dari proyek npm:
+Example client configuration with the launcher from an npm project:
 
 ```json
 {
@@ -84,16 +84,16 @@ Contoh konfigurasi client dengan launcher dari proyek npm:
 }
 ```
 
-- `context_timeline` menampilkan checkpoint terbaru dalam scope, dengan filter opsional bulan.
-- `context_search` mencari evidence dan mengembalikan checkpoint ID serta event ID.
-- `context_show` membuka satu event berdasarkan kedua ID tersebut.
-- `context_handoff` menampilkan pratinjau Markdown dari evidence yang tersimpan. Untuk mengikat sesi berikutnya dengan `-from-handoff`, buat handoff melalui CLI agar DBRaft menyimpan ID-nya.
+- `context_timeline` shows the latest checkpoints in scope, with an optional month filter.
+- `context_search` finds evidence and returns the checkpoint ID and event ID.
+- `context_show` opens one event from those two IDs.
+- `context_handoff` shows a Markdown preview from stored evidence. To link the next session with `-from-handoff`, create the handoff through the CLI so that DBRaft stores its ID.
 
-MCP membaca state lokal yang sudah direkam atau dipulihkan. Capture, upload, dan pull tetap dijalankan melalui CLI. Gunakan `-task` atau `-worktree` ketika hanya sebagian proyek yang boleh dibaca client. [Standar MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) · [Discovery DBRaft](npm-cli-plan.md#discovery-untuk-coding-agent)
+MCP reads local state that has already been recorded or restored. Captures, uploads, and pulls still run through the CLI. Use `-task` or `-worktree` when the client may read only part of the project. [MCP stdio standard](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) · [DBRaft discovery](npm-cli-plan.md#discovery-for-coding-agents)
 
-### Checkpoint sebelum compaction
+### Checkpoint before compaction
 
-Di konfigurasi Claude Code yang hanya berlaku untuk worktree yang diizinkan, gunakan command hook `PreCompact` berikut dan ganti ID proyek serta task. Pastikan capture manual pertama sudah menghubungkan sesi dengan task yang benar. Bila `dbraft` belum ada di PATH, gunakan path binary yang sesuai.
+In a Claude Code configuration that applies only to permitted worktrees, use the following `PreCompact` command hook and replace the project ID and task. Make sure that the first manual capture has already linked the session to the correct task. If `dbraft` is not on PATH, use the matching binary path.
 
 ```json
 {
@@ -108,11 +108,11 @@ Di konfigurasi Claude Code yang hanya berlaku untuk worktree yang diizinkan, gun
 }
 ```
 
-Hook menyimpan checkpoint lokal dalam batas 10 detik dan tidak menulis ke stdout. Jalankan upload terpisah, misalnya dari cron atau Windows Task Scheduler menggunakan `dbraft context backup -project …`. [Kontrak PreCompact Claude Code](https://code.claude.com/docs/en/hooks#precompact)
+The hook saves a local checkpoint within 10 seconds and writes nothing to stdout. Run the upload separately, for example from cron or Windows Task Scheduler with `dbraft context backup -project …`. [Claude Code PreCompact contract](https://code.claude.com/docs/en/hooks#precompact)
 
-## Backup dan pemulihan
+## Backup and recovery
 
-Gunakan remote `rclone` dengan folder khusus konteks, misalnya `gdrive:dbraft-context`. Atur `DBRAFT_REMOTE`, `DBRAFT_AGE_RECIPIENT`, dan manifest key atau keyring seperti pada panduan remote. Simpan age identity dan manifest key secara terpisah untuk pemulihan. Pada mesin baru, `pull` juga memerlukan akses OAuth yang sesuai ke folder Drive. [Konfigurasi remote dan pemulihan DBRaft](remote.md)
+Use an `rclone` remote with a folder dedicated to context, for example `gdrive:dbraft-context`. Set `DBRAFT_REMOTE`, `DBRAFT_AGE_RECIPIENT`, and the manifest key or keyring as described in the remote guide. Store the age identity and manifest key separately for recovery. On a new machine, `pull` also needs matching OAuth access to the Drive folder. [DBRaft remote configuration and recovery](remote.md)
 
 ```bash
 dbraft context backup -project "$project"
@@ -120,19 +120,19 @@ dbraft context pull -project "$project" -month 2026-12 -identity /private/recove
 dbraft context timeline -project "$project" -task DBR-42
 ```
 
-Checkpoint lokal dikompres dengan gzip. `backup` memakai ulang segmen yang sudah terbit. `pull` memverifikasi dan menarik checkpoint beserta segmen bulan itu, lalu membangun katalog lokal. Tarik bulan sebelumnya juga jika checkpoint yang dipilih memiliki parent di sana. Jika objek hilang atau rusak, `pull` memulihkan checkpoint lain yang bisa diverifikasi, melaporkan ID yang gagal, lalu keluar dengan status nonzero. Handoff yang membutuhkan parent hilang gagal dengan `history_gap`. CLI tidak menghapus arsip remote secara otomatis.
+Local checkpoints are compressed with gzip. `backup` reuses segments that are already published. `pull` verifies and downloads the checkpoints and segments of that month, then builds a local catalog. Also pull earlier months if the selected checkpoint has a parent there. If an object is missing or damaged, `pull` restores the other checkpoints that can be verified, reports the failed IDs, and exits with a nonzero status. A handoff that needs a missing parent fails with `history_gap`. The CLI does not delete remote archives automatically.
 
-Capture mendukung bentuk transcript lokal Claude Code dan Codex yang tercakup fixture. Capture dibatasi 32 MiB per file, dan checkpoint parsial dapat dilanjutkan dengan menjalankan capture ulang pada sesi yang sama. DBRaft membawa status Git dan daftar jalur perubahan. Untuk membawa perubahan kode ke mesin lain, dorong commit ke Git atau pindahkan patch lewat workflow Git tim. Handoff tidak memindahkan approval, secret, atau sesi native agent.
+Capture supports the local Claude Code and Codex transcript formats covered by fixtures. Capture is limited to 32 MiB per file, and a partial checkpoint can be continued by running the capture again on the same session. DBRaft carries the Git status and the list of changed paths. To bring code changes to another machine, push a commit to Git or transfer a patch through your team's Git workflow. A handoff does not transfer approvals, secrets, or native agent sessions.
 
-## Uji recovery dengan data sintetis
+## Test recovery with synthetic data
 
 ```bash
 DBRAFT_REQUIRE_CONTEXT_REMOTE=1 go test ./tests -run '^TestContextRecovery$' -count=1 -v
 go test ./internal/contexttimeline -count=1
 ```
 
-Uji ini memakai Git, `age`, `age-keygen`, dan `rclone` local backend. Ia menjalankan CLI hasil build, dua worktree, pertukaran konteks dua arah, checkpoint lama, pemulihan tanpa cache awal, backup inkremental, retry upload, dan penolakan objek rusak. Untuk menyatakan dukungan pada profil Drive atau versi agent yang akan dipakai tim, ulangi smoke test dengan repo dan folder Drive disposable.
+These tests use Git, `age`, `age-keygen`, and the `rclone` local backend. They run the built CLI, two worktrees, two-way context exchange, old checkpoints, recovery without an initial cache, incremental backups, upload retries, and rejection of damaged objects. Before stating support for the Drive profile or agent version your team will use, repeat the smoke test with a disposable repository and Drive folder.
 
-Untuk Antigravity, Command Code, Freebuff, ChatGPT, dan Claude, gunakan [matriks pilot dan brief sintetis](context-agent-pilot.md) untuk membedakan uji penerimaan handoff dengan uji capture transcript native.
+For Antigravity, Command Code, Freebuff, ChatGPT, and Claude, use the [pilot matrix and synthetic brief](context-agent-pilot.md) to separate handoff acceptance tests from native transcript capture tests.
 
-Untuk drill Drive, set `DBRAFT_CONTEXT_TEST_DRIVE` ke folder uji yang telah diberi akses melalui `rclone`, misalnya `gdrive:dbraft-drills`, lalu jalankan perintah Go yang sama. Harness membuat subfolder acak, mengunggah fixture sintetis terenkripsi, memulihkan dari remote, dan menolak identity yang salah. Subfolder uji tetap tersedia untuk inspeksi dan dapat dihapus oleh operator setelah drill.
+For a Drive drill, set `DBRAFT_CONTEXT_TEST_DRIVE` to a test folder that is already accessible through `rclone`, for example `gdrive:dbraft-drills`, then run the same Go command. The harness creates a random subfolder, uploads encrypted synthetic fixtures, restores from the remote, and rejects a wrong identity. The test subfolder remains available for inspection, and the operator can delete it after the drill.

@@ -1,20 +1,20 @@
-# Rencana distribusi DBRaft melalui npm
+# Plan for distributing DBRaft through npm
 
-## Tujuan
+## Goal
 
-Developer dapat memasang DBRaft dari proyek web, menjalankan backup terenkripsi pertama dari terminal atau coding tool lokal, dan melihat hasil verifikasi. Target awal adalah lima menit dari instalasi sampai backup lokal terverifikasi jika alat native dan akses database sudah tersedia. Ukur waktu setup Google Drive dan S3 secara terpisah karena keduanya memerlukan otorisasi provider.
+Developers can install DBRaft from a web project, run a first encrypted backup from the terminal or a local coding tool, and see the verification result. The initial target is five minutes from installation to a verified local backup when the native tools and database access are already in place. Measure Google Drive and S3 setup time separately because both need provider authorization.
 
-Versi pertama mencakup tujuan **lokal**, **Google Drive**, dan **S3**. Terminal IDE dan coding agent memakai satu CLI untuk backup database, Context Timeline, dan MCP stdio.
+The first version covers **local**, **Google Drive**, and **S3** destinations. IDE terminals and coding agents use one CLI for database backups, Context Timeline, and stdio MCP.
 
-## Context Timeline di paket yang sama
+## Context Timeline in the same package
 
-Paket `@dbraft/cli` menjalankan binary yang sama untuk `dbraft context` dan `dbraft mcp`. Developer bisa membuat checkpoint, mengarsipkan timeline, dan memberikan handoff ke agent lain dari paket yang sudah dipasang di proyek. `dbraft mcp` menyediakan akses baca ke konteks lokal. Operator memilih proyek saat server diluncurkan dan dapat membatasi akses ke satu task atau worktree. Lihat [panduan Context Timeline dan MCP](context-quickstart.md#mcp-baca-saja).
+The `@dbraft/cli` package runs the same binary for `dbraft context` and `dbraft mcp`. Developers can create checkpoints, archive a timeline, and hand off to another agent from the package already installed in the project. `dbraft mcp` provides read access to local context. The operator selects the project when the server starts and can limit access to one task or worktree. See the [Context Timeline and MCP guide](context-quickstart.md#read-only-mcp).
 
-Launcher, staging paket platform, dan uji instalasi offline tersedia di [`npm/`](../npm/). Prarilis resmi tersedia sebagai `@dbraft/cli@next` di npm dan Context Timeline terdaftar di [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.lelianto%2Fdbraft-context). Tarball lokal dapat diuji secara offline.
+The launcher, platform package staging, and offline installation test are in [`npm/`](../npm/). The official prerelease is available as `@dbraft/cli@next` on npm, and Context Timeline is listed in the [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.lelianto%2Fdbraft-context). Local tarballs can be tested offline.
 
-### Staging dan uji lokal
+### Staging and local testing
 
-Jalankan dari checkout Linux atau macOS dengan Go dan Node yang tersedia. `--host-only` hanya menyiapkan platform mesin itu. Hilangkan opsi tersebut untuk menghasilkan empat paket platform yang direncanakan. Direktori `--out` harus baru.
+Run this from a Linux or macOS checkout with Go and Node available. `--host-only` prepares only the platform of that machine. Omit the option to produce the four planned platform packages. The `--out` directory must be new.
 
 ```bash
 stage="$(mktemp -d)/packages"
@@ -23,19 +23,19 @@ npm pack --ignore-scripts "$stage/cli"
 node --test npm/cli.test.mjs
 ```
 
-Uji membuat tarball launcher dan binary platform, memasang keduanya di proyek kosong dengan `--offline --ignore-scripts`, lalu memakai `node_modules/.bin/dbraft` untuk membuat checkpoint dan memanggil MCP. Build platform menghasilkan checksum SHA-256 sebagai bahan verifikasi rilis. Paket launcher membawa `llms.txt` dan kandidat `server.json` dengan versi yang sama. Untuk menggunakan prarilis yang sudah terbit, jalankan `npm install --save-dev --save-exact @dbraft/cli@0.7.0-rc.3`.
+The test creates tarballs for the launcher and platform binary, installs both in an empty project with `--offline --ignore-scripts`, then uses `node_modules/.bin/dbraft` to create a checkpoint and call MCP. The platform build produces SHA-256 checksums for release verification. The launcher package carries `llms.txt` and a candidate `server.json` with the same version. To use the published prerelease, run `npm install --save-dev --save-exact @dbraft/cli@0.7.0-rc.3`.
 
-## Discovery untuk coding agent
+## Discovery for coding agents
 
-| Path | Isi |
+| Path | Content |
 | --- | --- |
-| `/llms.txt` | Indeks dokumentasi publik yang juga dikemas bersama npm CLI. Alias `/.well-known/llms.txt` mengarah ke lokasi kanonik. |
-| `/.well-known/dbraft.json` | Indeks discovery DBRaft dengan status distribusi dan rujukan ke dokumen lain. |
-| `/.well-known/mcp.json` | Metadata MCP dengan panduan instalasi lokal. Staging npm menambahkan referensi paket berversi ke `server.json` untuk kandidat registrasi. [Format MCP Registry](https://github.com/modelcontextprotocol/registry/blob/main/docs/reference/server-json/generic-server-json.md) |
-| `/.well-known/agent-card.json` | Agent Card A2A 1.0 untuk agent dokumentasi publik. [Spesifikasi A2A](https://a2a-protocol.org/latest/specification/) |
-| `/.well-known/security.txt` | Kontak disclosure privat sesuai `SECURITY.md`. Tinjau tanggal kedaluwarsa pada setiap rilis. [RFC 9116](https://www.rfc-editor.org/info/rfc9116/) |
+| `/llms.txt` | Public documentation index that is also packaged with the npm CLI. The `/.well-known/llms.txt` alias points to the canonical location. |
+| `/.well-known/dbraft.json` | DBRaft discovery index with distribution status and references to other documents. |
+| `/.well-known/mcp.json` | MCP metadata with a local installation guide. npm staging adds the versioned package reference to `server.json` for the registration candidate. [MCP Registry format](https://github.com/modelcontextprotocol/registry/blob/main/docs/reference/server-json/generic-server-json.md) |
+| `/.well-known/agent-card.json` | A2A 1.0 Agent Card for the public documentation agent. [A2A specification](https://a2a-protocol.org/latest/specification/) |
+| `/.well-known/security.txt` | Private disclosure contact according to `SECURITY.md`. Review the expiry date at every release. [RFC 9116](https://www.rfc-editor.org/info/rfc9116/) |
 
-Agent Card mengarah ke `POST /api/a2a`. Kirim `SendMessage` JSON-RPC dengan header `A2A-Version: 1.0` dan pesan teks tentang instalasi, backup, atau Context Timeline. Respons berisi tautan dokumentasi publik. Agent dokumentasi bersifat stateless. Untuk membaca evidence dari backup coding agent, gunakan MCP stdio yang diluncurkan pada mesin dengan scope yang dipilih operator.
+The Agent Card points to `POST /api/a2a`. Send a JSON-RPC `SendMessage` with the `A2A-Version: 1.0` header and a text message about installation, backup, or Context Timeline. The response contains links to public documentation. The documentation agent is stateless. To read evidence from coding agent backups, use stdio MCP started on the machine with the scope chosen by the operator.
 
 ```bash
 curl -sS http://localhost:3000/api/a2a \
@@ -43,36 +43,36 @@ curl -sS http://localhost:3000/api/a2a \
   -d '{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"docs-1","role":"ROLE_USER","parts":[{"text":"How do I set up a context handoff with MCP?"}]}}}'
 ```
 
-## Alur pengguna
+## User flow
 
-1. Pasang paket npm dengan versi yang dipin di proyek. Paket resmi menggunakan scope `@dbraft` dengan nama `@dbraft/cli`.
-2. Jalankan perintah setup interaktif yang diusulkan, `dbraft init`. Pilih profil database yang sudah terkonfigurasi atau masukkan referensi ke kredensial lokal. Tampilkan prasyarat yang kurang sebelum meminta pengguna menjalankan backup.
-3. Pilih tujuan backup dan konfirmasikan database serta direktori, folder, atau prefix yang akan dipakai.
-4. Jalankan backup pertama. Tampilkan ID backup, lokasi arsip, dan status verifikasi setelah pembacaan ulang berhasil. Berikan langkah untuk menguji restore pada target terpisah yang kosong.
-5. Setelah setup berhasil, jalankan kembali perintah yang sama dari task proyek seperti `npm run backup:db`. Pertahankan `dbraft check-config`, `dbraft backup`, dan perintah pemulihan yang sudah ada sebagai bagian dari alur.
+1. Install the npm package with a pinned version in the project. The official package uses the `@dbraft` scope with the name `@dbraft/cli`.
+2. Run the proposed interactive setup command, `dbraft init`. Select a configured database profile or enter a reference to local credentials. Show missing prerequisites before asking the user to run a backup.
+3. Choose a backup destination and confirm the database and the directory, folder, or prefix to use.
+4. Run the first backup. Show the backup ID, archive location, and verification status after a successful read-back. Provide steps for testing a restore on a separate empty target.
+5. After a successful setup, run the same command again from a project task such as `npm run backup:db`. Keep `dbraft check-config`, `dbraft backup`, and the existing recovery commands as part of the flow.
 
-Untuk coding agent, sediakan keluaran ringkas yang mencakup tahap, status, dan perbaikan yang diperlukan. Jalur noninteraktif memakai profil yang sudah tersedia. Ia berhenti dengan pesan yang menjelaskan field yang kurang jika konfigurasi belum lengkap. Saat setup, pengguna mengonfirmasi operasi pertama yang menulis backup. Jadwal tetap merupakan pengaturan terpisah pada cron atau worker.
+For coding agents, provide concise output that covers the stage, status, and required fix. The noninteractive path uses an existing profile. It stops with a message that explains the missing fields if the configuration is incomplete. During setup, the user confirms the first operation that writes a backup. Schedules remain a separate setting in cron or the worker.
 
-## Tujuan penyimpanan
+## Storage destinations
 
-| Tujuan | Setup dan verifikasi |
+| Destination | Setup and verification |
 | --- | --- |
-| Lokal | Pilihan awal yang memerlukan paling sedikit konfigurasi. Gunakan direktori privat di luar checkout. Uji penggunaan backend lokal yang telah tersedia melalui rclone sebelum menambah adapter. Hasilkan arsip terenkripsi dan manifest bertanda tangan, lalu verifikasi dengan membaca ulang arsip. |
-| Google Drive | Gunakan ulang remote rclone yang sudah diotorisasi. Jika belum ada, arahkan pengguna melalui konfigurasi OAuth dan pemeriksaan akses ke folder khusus. Simpan token di konfigurasi rclone dan gunakan folder khusus per profil database. |
-| S3 | Gunakan ulang remote rclone atau konfigurasi AWS yang sesuai dengan backend. Minta bucket, region, dan prefix. Uji akses dengan izin yang dibatasi ke prefix tersebut dan gunakan kredensial melalui mekanisme yang sudah didukung. |
+| Local | The initial option that needs the least configuration. Use a private directory outside the checkout. Test the local backend already available through rclone before adding an adapter. Produce an encrypted archive and signed manifest, then verify by reading the archive back. |
+| Google Drive | Reuse an rclone remote that is already authorized. If there is none, guide the user through OAuth configuration and an access check for a dedicated folder. Store the token in the rclone configuration and use a dedicated folder per database profile. |
+| S3 | Reuse an rclone remote or an AWS configuration that fits the backend. Ask for the bucket, region, and prefix. Test access with permissions limited to that prefix and use credentials through a mechanism that is already supported. |
 
-Gunakan format arsip dan manifest CLI yang ada agar artefak tetap dapat dipulihkan dengan biner DBRaft. Simpan material pemulihan secara terpisah dari target backup. Konfigurasi proyek hanya berisi pengaturan yang aman untuk dibagikan atau nama referensi ke secret. Masking keluaran mencakup URL yang berisi kredensial, token OAuth, dan materi kunci. Lihat [panduan backup jarak jauh](remote.md), [referensi CLI](cli-reference.md), dan [panduan recovery](recovery.md).
+Use the existing CLI archive and manifest format so that artifacts stay recoverable with the DBRaft binary. Store recovery material separately from the backup target. The project configuration contains only settings that are safe to share or names that refer to secrets. Output masking covers URLs that contain credentials, OAuth tokens, and key material. See the [remote backup guide](remote.md), [CLI reference](cli-reference.md), and [recovery guide](recovery.md).
 
-## Paket dan publikasi
+## Packages and publication
 
-- Kemas biner Go dari tag rilis yang sama dengan GitHub Release. Paket utama menyediakan perintah `dbraft` dan memilih paket platform yang dipin ke versi yang sama. Gunakan metadata `os` dan `cpu` untuk paket platform. Target awal mencakup Linux dan macOS pada AMD64 serta ARM64. Biner tersedia saat instalasi melalui npm. Jika paket platform tidak terpasang, launcher memberi diagnostik yang menunjuk ke arsip rilis terverifikasi. [Spesifikasi package.json npm](https://docs.npmjs.com/files/package.json/)
-- Kemas biner, lisensi, dan pemberitahuan pihak ketiga. Cocokkan SHA-256 biner sebelum pengemasan dengan biner yang diekstrak dari arsip rilis untuk platform yang sama. Uji instalasi dengan `--ignore-scripts`. Jalankan backup hanya saat pengguna atau task yang mereka konfigurasi memanggil perintahnya.
-- Gunakan npm Trusted Publishing melalui OIDC pada workflow GitHub Actions yang ditetapkan untuk paket utama dan paket platform. Verifikasi provenance paket publik dari repositori publik. Aktifkan 2FA maintainer dan batasi publikasi dengan token tradisional setelah alur OIDC terverifikasi. Pertimbangkan persetujuan maintainer lewat staged publishing jika tersedia untuk alur rilis yang dipilih. [Panduan npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)
-- Publikasikan kandidat ke tag npm `next` dan uji paket yang benar-benar diambil dari registry. Pastikan semua versi platform tersedia sebelum memindahkan tag `latest`. Pertahankan distribusi arsip GitHub untuk host yang memakai instalasi CLI langsung. [Panduan instalasi DBRaft](installation.md)
+- Package Go binaries from the same release tag as the GitHub Release. The main package provides the `dbraft` command and selects the platform package pinned to the same version. Use `os` and `cpu` metadata for platform packages. The initial targets are Linux and macOS on AMD64 and ARM64. The binary is available when npm installation completes. If the platform package is not installed, the launcher prints a diagnostic that points to the verified release archives. [npm package.json specification](https://docs.npmjs.com/files/package.json/)
+- Package the binary, license, and third-party notices. Before packaging, match the binary's SHA-256 with the binary extracted from the release archive for the same platform. Test installation with `--ignore-scripts`. Run backups only when the user, or a task they configured, calls the command.
+- Use npm Trusted Publishing through OIDC in the designated GitHub Actions workflow for the main and platform packages. Verify the provenance of public packages from the public repository. Enable maintainer 2FA and restrict publishing with traditional tokens after the OIDC flow is verified. Consider maintainer approval through staged publishing if it is available for the chosen release flow. [npm Trusted Publishing guide](https://docs.npmjs.com/trusted-publishers/)
+- Publish candidates to the npm `next` tag and test the packages actually fetched from the registry. Make sure that all platform versions are available before moving the `latest` tag. Keep distributing GitHub archives for hosts that install the CLI directly. [DBRaft installation guide](installation.md)
 
-## Tahap implementasi dan kriteria selesai
+## Implementation stages and completion criteria
 
-1. **Paket CLI.** Mulai dengan tes launcher untuk pemilihan platform, penerusan argumen, exit code, dan kegagalan ketika biner tidak tersedia. Uji `npm pack` dan instalasi ke proyek kosong. Pastikan `dbraft --version` menampilkan versi tag pada keempat target.
-2. **Setup dan backup lokal.** Tulis tes untuk prasyarat yang hilang, lokasi backup di luar checkout, pembatalan, benturan nama, dan kegagalan verifikasi. Buktikan backup lokal terenkripsi dari fixture sintetis bisa dipulihkan ke target kosong dan hasilnya cocok dengan sumber. Ukur waktu alur pertama.
-3. **Google Drive dan S3.** Gunakan tes otomatis dengan fixture sintetis untuk kesalahan otorisasi, izin tulis, dan objek yang gagal dibaca ulang. Jalankan satu backup dan restore penuh per provider dengan akun atau resource uji. Gunakan arsip terenkripsi untuk seluruh pengujian upload.
-4. **Rilis kandidat.** Jalankan `go test ./...` dan `go vet ./...`. Luluskan uji paket lintas platform, cocokkan checksum, dan verifikasi provenance pada registry. Dokumentasikan alur pertama dari terminal dan coding tool, prasyarat native, serta cara mengatasi error yang paling umum. Promosikan paket ke `latest` setelah semua pemeriksaan tersebut lulus.
+1. **CLI package.** Start with launcher tests for platform selection, argument forwarding, exit codes, and failure when the binary is unavailable. Test `npm pack` and installation into an empty project. Make sure that `dbraft --version` shows the tag version on all four targets.
+2. **Setup and local backup.** Write tests for missing prerequisites, a backup location outside the checkout, cancellation, name collisions, and verification failures. Prove that an encrypted local backup of a synthetic fixture can be restored to an empty target and matches the source. Measure the time of the first flow.
+3. **Google Drive and S3.** Use automated tests with synthetic fixtures for authorization errors, write permissions, and objects that fail read-back. Run one full backup and restore per provider with a test account or resource. Use encrypted archives for all upload tests.
+4. **Release candidate.** Run `go test ./...` and `go vet ./...`. Pass the cross-platform package tests, match checksums, and verify provenance on the registry. Document the first flow from the terminal and a coding tool, the native prerequisites, and how to resolve the most common errors. Promote the package to `latest` after all of these checks pass.

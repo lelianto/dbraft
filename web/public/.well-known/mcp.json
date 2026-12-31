@@ -4,7 +4,7 @@
   "title": "DBRaft Context Timeline",
   "description": "Read saved coding-agent checkpoints and handoff evidence through scoped local stdio.",
   "version": "0.7.0-rc.3",
-  "websiteUrl": "https://github.com/lelianto/dbraft/blob/main/docs/context-quickstart.md#mcp-baca-saja",
+  "websiteUrl": "https://github.com/lelianto/dbraft/blob/main/docs/context-quickstart.md#read-only-mcp",
   "repository": {
     "url": "https://github.com/lelianto/dbraft",
     "source": "github"

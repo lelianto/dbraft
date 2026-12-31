@@ -1,77 +1,77 @@
-# Hubungkan database dan Google Drive ke DBRaft
+# Connect a database and Google Drive to DBRaft
 
-Dari dashboard yang masih kosong, klik **Start setup**. **Backup setup guide** di **Connections** memandu Anda untuk menguji dan menyimpan koneksi database, memilih tujuan backup, lalu menjalankan dan memverifikasi backup pertama. Panduan mengikuti koneksi yang dipilih. Untuk instalasi baru, siapkan dashboard dan pilih cara menghubungkan Drive di bagian [Setup satu kali untuk admin](#setup-satu-kali-untuk-admin).
+From an empty dashboard, click **Start setup**. The **Backup setup guide** in **Connections** walks you through testing and saving a database connection, choosing a backup destination, then running and verifying the first backup. The guide follows the selected connection. For a new installation, prepare the dashboard and choose how to connect Drive in [One-time admin setup](#one-time-admin-setup).
 
-## 1. Ambil URL koneksi database
+## 1. Get the database connection URL
 
-Siapkan akun database khusus backup dengan izin baca pada data yang perlu dicadangkan. Koneksi berasal dari **server DBRaft**, jadi izinkan alamat keluar server atau jaringan privatnya di pengaturan database. Gunakan akses admin atau role penulis terpisah di database pemulihan ketika menjalankan restore. [Konfigurasi dan isolasi worker](isolation.md)
+Prepare a dedicated backup database account with read access to the data you need to back up. Connections come from the **DBRaft server**, so allow the server's outbound address or its private network in the database settings. Use admin access or a separate writer role on the recovery database when you run a restore. [Worker configuration and isolation](isolation.md)
 
-| Provider | Tempat mengambil URL dan pengaturan yang diperlukan |
+| Provider | Where to get the URL and required settings |
 | --- | --- |
-| **Neon** | Buka proyek → **Connect**. Pilih branch, database, dan role backup. Matikan **Connection pooling** dan salin URL langsung. Gunakan host `*.neon.tech` tanpa `-pooler`. [Panduan Neon](https://neon.com/docs/connect/connect-from-any-app) |
-| **Supabase** | Buka proyek → **Connect**. Pilih **Direct connection** jika server bisa menjangkau endpoint tersebut. Untuk server IPv4-only tanpa IPv4 add-on, pilih **Session pooler**. Keduanya memakai port `5432`. Salin hostname dan username sebagaimana ditampilkan, termasuk akhiran `.PROJECT_REF` pada username pooler. Gunakan password database. Jika diperlukan, unduh CA Supabase dari pengaturan SSL database. [Contoh end-to-end Supabase](supabase-example.md) · [Koneksi Supabase](https://supabase.com/docs/guides/database/connecting-to-postgres) · [CA dan TLS](https://supabase.com/docs/guides/platform/ssl-enforcement) |
-| **PostgreSQL lain** | Minta host, port, nama database, username, password, dan CA tepercaya kepada admin database atau ambil dari console penyedia. Gunakan hostname yang tercantum pada sertifikat. [Panduan PostgreSQL DBRaft](postgresql.md) |
-| **MongoDB / Atlas** | Di Atlas, buat **database user** dengan akses baca pada database sumber, lalu atur **Network Access** untuk server DBRaft. Buka **Connect → Drivers** dan salin URL. Isi nama database pada path, misalnya `/my_database` sebelum `?`. Untuk MongoDB self-hosted, gunakan endpoint TLS dan siapkan CA jika memakai sertifikat privat. [Panduan Atlas](https://www.mongodb.com/docs/atlas/driver-connection/) · [Panduan MongoDB DBRaft](mongodb.md) |
+| **Neon** | Open the project → **Connect**. Select the branch, database, and backup role. Turn off **Connection pooling** and copy the direct URL. Use a `*.neon.tech` host without `-pooler`. [Neon guide](https://neon.com/docs/connect/connect-from-any-app) |
+| **Supabase** | Open the project → **Connect**. Select **Direct connection** if the server can reach that endpoint. For an IPv4-only server without the IPv4 add-on, select **Session pooler**. Both use port `5432`. Copy the hostname and username as shown, including the `.PROJECT_REF` suffix on the pooler username. Use the database password. If needed, download the Supabase CA from the database SSL settings. [End-to-end Supabase example](supabase-example.md) · [Supabase connections](https://supabase.com/docs/guides/database/connecting-to-postgres) · [CA and TLS](https://supabase.com/docs/guides/platform/ssl-enforcement) |
+| **Other PostgreSQL** | Ask the database admin for the host, port, database name, username, password, and trusted CA, or get them from the provider's console. Use the hostname listed in the certificate. [DBRaft PostgreSQL guide](postgresql.md) |
+| **MongoDB / Atlas** | In Atlas, create a **database user** with read access to the source database, then set **Network Access** for the DBRaft server. Open **Connect → Drivers** and copy the URL. Put the database name in the path, for example `/my_database` before `?`. For self-hosted MongoDB, use a TLS endpoint and prepare the CA if you use a private certificate. [Atlas guide](https://www.mongodb.com/docs/atlas/driver-connection/) · [DBRaft MongoDB guide](mongodb.md) |
 
-Contoh di bawah memakai hostname dan kredensial placeholder. Ganti dengan nilai Anda di kolom URL dashboard. Jika password memuat karakter URL seperti `@`, `:`, `/`, `#`, `%`, atau spasi, percent-encode bagian password saja. Contohnya `@` menjadi `%40`. Jangan kirim URL yang sudah berisi password lewat chat atau Git.
+The examples below use placeholder hostnames and credentials. Replace them with your own values in the dashboard URL field. If the password contains URL characters such as `@`, `:`, `/`, `#`, `%`, or a space, percent-encode only the password part. For example, `@` becomes `%40`. Do not send a URL that contains a password through chat or Git.
 
 ```text
 postgresql://backup_reader:PASSWORD@db.example.com:5432/my_database
 mongodb+srv://backup_reader:PASSWORD@cluster.example.com/my_database?authSource=admin
 ```
 
-## 2. Tambah dan uji koneksi di dashboard
+## 2. Add and test the connection in the dashboard
 
-1. Masuk ke dashboard sebagai admin, lalu buka **Connections**.
-2. Di **Supported databases**, klik **Connect** pada Neon, Supabase, PostgreSQL, atau MongoDB. Nama penyedia sudah terisi di formulir. Masukkan **Connection name**, lalu tempel URL ke **Database connection URL**.
-3. Tempel sertifikat PEM di **CA certificate** bila database memakai CA privat atau CA penyedia yang belum dipercaya oleh server. Gunakan sertifikat CA, bukan private key.
-4. Klik **Test connection**. Setelah muncul **Connection test passed**, klik **Save connection**. DBRaft menguji ulang koneksi sebelum menyimpan kredensial secara terenkripsi.
-5. Klik **Open storage setup** di panduan. **Saved connections** menampilkan database sumber dan provider serta folder backup pada baris yang sama. Jika muncul **Destination needed**, klik **Manage** untuk memilih tujuan. Worker yang dikonfigurasi di server tetap bisa dibuka lewat **View backups**.
+1. Sign in to the dashboard as admin, then open **Connections**.
+2. Under **Supported databases**, click **Connect** on Neon, Supabase, PostgreSQL, or MongoDB. The provider name is already filled in on the form. Enter a **Connection name**, then paste the URL into **Database connection URL**.
+3. Paste a PEM certificate into **CA certificate** if the database uses a private CA or a provider CA that the server does not trust yet. Use the CA certificate, not a private key.
+4. Click **Test connection**. After **Connection test passed** appears, click **Save connection**. DBRaft tests the connection again before it stores the credentials encrypted.
+5. Click **Open storage setup** in the guide. **Saved connections** shows the source database and provider and the backup folder on the same row. If **Destination needed** appears, click **Manage** to choose a destination. Workers configured on the server can still be opened with **View backups**.
 
-Tes koneksi memeriksa apakah server DBRaft bisa menjangkau dan masuk ke database. Backup pertama juga menguji izin baca untuk proses dump dan kemampuan menulis ke storage.
+The connection test checks whether the DBRaft server can reach and sign in to the database. The first backup also tests the read permissions for the dump process and the ability to write to storage.
 
-## 3. Hubungkan Google Drive
+## 3. Connect Google Drive
 
-1. Pada **Backup storage**, isi **Backup folder**, misalnya `dbraft`. DBRaft membuat subfolder terpisah untuk koneksi ini.
-2. Masukkan **Public age recipient** jika sudah punya. Jika belum, klik **Generate and download age identity**. Dashboard mengisi public recipient dan mengunduh file private identity. Simpan file itu di tempat yang terlindungi dan bisa diakses saat restore.
-3. Pilih salah satu cara berikut.
-   - **Connect Google Drive** jika admin telah mengaktifkan OAuth. Masuk dengan akun yang akan memiliki backup, tinjau izin, lalu setujui. Anda akan kembali ke dashboard dan melihat pesan **Google Drive connected**. Jika otorisasi perlu diperbarui, gunakan **Reconnect Google Drive** dengan akun yang sama.
-   - **Existing storage** jika server sudah punya remote rclone Google Drive. Pilih nama remote, misalnya `gdrive`, lalu klik **Save storage**. Anda tidak perlu mengulang login Google di dashboard. [Setup remote rclone](remote.md)
-4. Klik **Open in Google Drive** pada **Backup storage** atau **Recovery** untuk membuka folder dengan satu klik. Masuk ke Google dengan akun yang memiliki akses ke folder tersebut. Tombol menggunakan izin berbagi yang sudah berlaku di Drive.
+1. In **Backup storage**, enter a **Backup folder**, for example `dbraft`. DBRaft creates a separate subfolder for this connection.
+2. Enter the **Public age recipient** if you already have one. If not, click **Generate and download age identity**. The dashboard fills in the public recipient and downloads the private identity file. Store that file in a protected place that you can access during a restore.
+3. Choose one of the following methods.
+   - **Connect Google Drive** if the admin has enabled OAuth. Sign in with the account that will own the backups, review the permissions, then approve. You return to the dashboard and see the message **Google Drive connected**. If the authorization needs to be renewed, use **Reconnect Google Drive** with the same account.
+   - **Existing storage** if the server already has a Google Drive rclone remote. Select the remote name, for example `gdrive`, then click **Save storage**. You do not need to repeat the Google sign-in in the dashboard. [rclone remote setup](remote.md)
+4. Click **Open in Google Drive** in **Backup storage** or **Recovery** to open the folder in one click. Sign in to Google with an account that has access to the folder. The button uses the sharing permissions already set in Drive.
 
-## 4. Jalankan backup pertama dan periksa hasilnya
+## 4. Run the first backup and check the result
 
-1. Setelah menyimpan tujuan backup, klik **Open Overview** di panduan, lalu klik **Run backup**. Biarkan **Execution ID** kosong agar DBRaft membuat ID. Kartu **Storage used** menampilkan tujuan storage dan ukuran arsip beserta manifest dari koneksi terpilih. Kuota disk atau akun ditampilkan terpisah bila tersedia.
-2. Tunggu status **succeeded** di riwayat. Klik **Open Recovery**, pilih ID backup terbaru, lalu klik **Verify backup**. Hasil sukses menampilkan **Backup verified · Signed manifest ready** dan tautan **Open Schedules** untuk membuat jadwal rutin.
-3. Klik **Open in Google Drive**. Untuk satu backup sukses, folder berisi `<backup-id>.age` yang terenkripsi dan `<backup-id>.age.json` yang berisi manifest bertanda tangan.
-4. Sebelum memakai backup untuk produksi, uji pemulihan dari **Connections → Manage → Restore and verify archives**. Siapkan database target kosong yang terpisah, pilih recovery point, masukkan file age identity yang sesuai, pilih target, dan ketik nama database target. Klik **Restore to database**, lalu bandingkan baris atau dokumen uji di target dengan sumber. [Panduan recovery](recovery.md)
+1. After saving the backup destination, click **Open Overview** in the guide, then click **Run backup**. Leave **Execution ID** empty so that DBRaft creates an ID. The **Storage used** card shows the storage destination and the size of the archives and manifests for the selected connection. Disk or account quota appears separately when available.
+2. Wait for the **succeeded** status in the history. Click **Open Recovery**, select the latest backup ID, then click **Verify backup**. A successful result shows **Backup verified · Signed manifest ready** and an **Open Schedules** link for creating a regular schedule.
+3. Click **Open in Google Drive**. For one successful backup, the folder contains the encrypted `<backup-id>.age` and `<backup-id>.age.json` with the signed manifest.
+4. Before using backups in production, test recovery from **Connections → Manage → Restore and verify archives**. Prepare a separate empty target database, select a recovery point, enter the matching age identity file, select the target, and type the target database name. Click **Restore to database**, then compare the test rows or documents in the target with the source. [Recovery guide](recovery.md)
 
-## Setup satu kali untuk admin
+## One-time admin setup
 
-### Dashboard dan worker
+### Dashboard and worker
 
-Ikuti [perintah menjalankan dashboard di README](../README.md#run-the-dashboard-locally). Instal `dbraft`, `age`, `age-keygen`, `rclone`, dan tool database pada server yang sama dengan dashboard. PostgreSQL, Neon, dan Supabase memerlukan `psql`, `pg_dump`, serta `pg_restore`. MongoDB memerlukan `mongosh`, `mongodump`, serta `mongorestore`.
+Follow the [commands for running the dashboard in the README](../README.md#3-run-the-dashboard-locally). Install `dbraft`, `age`, `age-keygen`, `rclone`, and the database tools on the same server as the dashboard. PostgreSQL, Neon, and Supabase need `psql`, `pg_dump`, and `pg_restore`. MongoDB needs `mongosh`, `mongodump`, and `mongorestore`.
 
-Untuk deployment, gunakan HTTPS dan isi `DBRAFT_DASHBOARD_ORIGIN` dengan origin yang benar-benar dibuka pengguna, tanpa path atau slash di akhir. Siapkan `DBRAFT_DASHBOARD_PASSWORD`, direktori state privat `DBRAFT_MANAGEMENT_STATE_DIR`, dan `DBRAFT_MANAGED_KEY_FILE` berisi 32 byte dengan izin `0600`. Simpan backup kunci ini secara terlindungi agar pengaturan terenkripsi dapat dipulihkan. [Referensi pengaturan server](dashboard.md#enable-managed-connections)
+For deployment, use HTTPS and set `DBRAFT_DASHBOARD_ORIGIN` to the exact origin that users open, without a path or trailing slash. Prepare `DBRAFT_DASHBOARD_PASSWORD`, a private `DBRAFT_MANAGEMENT_STATE_DIR` state directory, and a `DBRAFT_MANAGED_KEY_FILE` containing 32 bytes with permission `0600`. Keep a protected backup of this key so that encrypted settings can be recovered. [Server settings reference](dashboard.md#enable-managed-connections)
 
-### Google Drive OAuth dari dashboard
+### Google Drive OAuth from the dashboard
 
-1. Buat atau pilih proyek di Google Cloud Console. Di **APIs & Services → Library**, cari **Google Drive API**, lalu aktifkan.
-2. Buka **Google Auth Platform**. Isi **Branding** dan pilih **Audience** sesuai pengguna aplikasi. Untuk aplikasi eksternal berstatus **Testing**, tambahkan akun Google yang akan menghubungkan Drive ke **Test users**. Di **Data Access**, tambahkan scope `https://www.googleapis.com/auth/drive.file` agar aplikasi mengakses file yang dibuat atau diberi akses oleh pengguna. [Konfigurasi OAuth Google](https://developers.google.com/workspace/drive/api/quickstart/js) · [Scope Drive](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
-3. Buka **Clients → Create client**, pilih **Web application**, lalu isi **Authorized redirect URIs** sesuai origin server. Contohnya `https://backup.example.com/api/connections/google/callback` untuk produksi, atau `http://127.0.0.1:3000/api/connections/google/callback` untuk preview loopback. Jika preview berjalan di port lain, daftarkan port tersebut. Host, skema, port, dan path harus sama persis. [Kredensial Google](https://developers.google.com/workspace/guides/create-credentials) · [Aturan redirect URI](https://developers.google.com/identity/protocols/oauth2/web-server)
-4. Simpan Client ID dan Client Secret di secret manager atau environment privat service sebagai `DBRAFT_GOOGLE_CLIENT_ID` dan `DBRAFT_GOOGLE_CLIENT_SECRET`. Isi `DBRAFT_DASHBOARD_ORIGIN` dengan bagian origin dari URI yang didaftarkan. Restart dashboard. Pada **Backup storage**, pastikan **Connect Google Drive** muncul.
-5. Untuk backup rutin, sesuaikan status publikasi dan kebijakan OAuth dengan pengguna yang diizinkan. Google dapat mengakhiri refresh token setelah tujuh hari untuk aplikasi eksternal berstatus **Testing** yang memakai scope Drive. [Masa berlaku refresh token Google](https://developers.google.com/identity/protocols/oauth2#expiration)
+1. Create or select a project in Google Cloud Console. In **APIs & Services → Library**, find **Google Drive API** and enable it.
+2. Open **Google Auth Platform**. Fill in **Branding** and choose the **Audience** that matches the application's users. For an external application in **Testing** status, add the Google account that will connect Drive to **Test users**. In **Data Access**, add the scope `https://www.googleapis.com/auth/drive.file` so that the application can access files that it created or that the user granted access to. [Google OAuth configuration](https://developers.google.com/workspace/drive/api/quickstart/js) · [Drive scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
+3. Open **Clients → Create client**, select **Web application**, then fill in **Authorized redirect URIs** to match the server origin. For example, use `https://backup.example.com/api/connections/google/callback` for production, or `http://127.0.0.1:3000/api/connections/google/callback` for a loopback preview. If the preview runs on another port, register that port. The host, scheme, port, and path must match exactly. [Google credentials](https://developers.google.com/workspace/guides/create-credentials) · [Redirect URI rules](https://developers.google.com/identity/protocols/oauth2/web-server)
+4. Store the Client ID and Client Secret in a secret manager or the service's private environment as `DBRAFT_GOOGLE_CLIENT_ID` and `DBRAFT_GOOGLE_CLIENT_SECRET`. Set `DBRAFT_DASHBOARD_ORIGIN` to the origin part of the registered URI. Restart the dashboard. In **Backup storage**, make sure that **Connect Google Drive** appears.
+5. For regular backups, match the publishing status and OAuth policy to the permitted users. Google can expire refresh tokens after seven days for external applications in **Testing** status that use Drive scopes. [Google refresh token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)
 
-Jika sudah punya remote Drive, lewati setup OAuth web. Pastikan konfigurasi rclone dapat dibaca oleh user service dashboard, lalu set `DBRAFT_RCLONE_CONFIG` ke file konfigurasi privat tersebut. Jika membuat remote baru, jalankan `rclone config`, buat remote bertipe `drive`, pilih scope `drive.file`, dan selesaikan login Google menggunakan OAuth client untuk rclone. Pastikan `rclone listremotes --long` menampilkan nama remote dengan tipe `drive`, lalu pilih remote itu di dashboard. [Panduan Google Drive rclone](https://rclone.org/drive/) · [Panduan storage DBRaft](remote.md)
+If you already have a Drive remote, skip the web OAuth setup. Make sure that the dashboard service user can read the rclone configuration, then set `DBRAFT_RCLONE_CONFIG` to that private configuration file. To create a new remote, run `rclone config`, create a remote of type `drive`, select the `drive.file` scope, and complete the Google sign-in with an OAuth client for rclone. Make sure that `rclone listremotes --long` shows the remote name with type `drive`, then select that remote in the dashboard. [rclone Google Drive guide](https://rclone.org/drive/) · [DBRaft storage guide](remote.md)
 
-## Jika ada kendala
+## Troubleshooting
 
-| Gejala | Yang perlu diperiksa |
+| Symptom | What to check |
 | --- | --- |
-| **Test connection** gagal untuk Neon | Pakai URL langsung tanpa `-pooler`, periksa pilihan branch dan role, lalu pastikan host dapat dijangkau dari server DBRaft. |
-| **Test connection** gagal untuk Supabase | Untuk server IPv4-only, coba **Session pooler** port `5432`. Periksa suffix username pooler, password database, dan CA. Port `6543` adalah transaction pooler. |
-| **Test connection** gagal untuk MongoDB | Periksa IP access list Atlas, database user, nama database di path, dan rantai CA. |
-| Tombol **Connect Google Drive** tidak muncul | Admin perlu menyetel kedua variabel Google OAuth dan origin dashboard yang valid. Jika sudah ada remote rclone, pilih **Existing storage**. |
-| Google menampilkan `redirect_uri_mismatch` atau `access_denied` | Samakan origin dan callback dengan daftar redirect URI. Periksa apakah akun terdaftar sebagai pengguna uji atau termasuk organisasi yang diizinkan. |
-| Drive menampilkan **Request access** | Buka tautan menggunakan akun Google yang menghubungkan storage atau akun yang memang diberi akses oleh pemilik folder. |
-| Tes koneksi sukses tetapi backup gagal | Periksa izin dump pada schema dan tabel, kompatibilitas versi tool, hak tulis pada storage, dan riwayat eksekusi worker. |
+| **Test connection** fails for Neon | Use the direct URL without `-pooler`, check the selected branch and role, then make sure that the DBRaft server can reach the host. |
+| **Test connection** fails for Supabase | For an IPv4-only server, try the **Session pooler** on port `5432`. Check the pooler username suffix, database password, and CA. Port `6543` is the transaction pooler. |
+| **Test connection** fails for MongoDB | Check the Atlas IP access list, database user, database name in the path, and CA chain. |
+| The **Connect Google Drive** button does not appear | The admin needs to set both Google OAuth variables and a valid dashboard origin. If an rclone remote already exists, select **Existing storage**. |
+| Google shows `redirect_uri_mismatch` or `access_denied` | Match the origin and callback with the list of redirect URIs. Check whether the account is registered as a test user or belongs to a permitted organization. |
+| Drive shows **Request access** | Open the link with the Google account that connected the storage or an account that the folder owner has granted access to. |
+| The connection test succeeds but the backup fails | Check the dump permissions on schemas and tables, tool version compatibility, storage write access, and the worker execution history. |

@@ -1,41 +1,41 @@
-# Deployment worker DBRaft di AWS
+# Deploy a DBRaft worker on AWS
 
-Contoh ini menjalankan satu worker DBRaft per database di EC2, menyimpan arsip terenkripsi ke bucket S3, dan memicu backup dengan EventBridge Scheduler. Worker memakai `dbraft serve`: backup dikirim ke `POST /backup` dengan bearer token, worker membuat dump, mengenkripsi dengan age, mengunggah dengan rclone, membaca ulang ciphertext, lalu menulis manifest bertanda tangan.
+This example runs one DBRaft worker per database on EC2, stores encrypted archives in an S3 bucket, and triggers backups with EventBridge Scheduler. The worker uses `dbraft serve`: a backup request is sent to `POST /backup` with a bearer token, and the worker creates a dump, encrypts it with age, uploads it with rclone, reads the ciphertext back, then writes a signed manifest.
 
-Kredensial database, age recipient, kunci manifest, token, dan konfigurasi rclone tetap berada di worker. Bucket S3 hanya menerima ciphertext dan manifest. Jangan buka port worker ke publik.
+Database credentials, the age recipient, the manifest key, tokens, and the rclone configuration stay on the worker. The S3 bucket receives only ciphertext and manifests. Do not expose the worker port to the public.
 
-## Isi folder
+## Folder contents
 
-- `Dockerfile`: image worker dengan `dbraft`, `age`, `rclone`, dan `postgresql-client` (Debian bookworm menyertakan versi 15; gunakan repo PGDG untuk PostgreSQL 16/17). Untuk MongoDB, SQLite, atau MySQL/MariaDB, pasang juga tool client yang sesuai di image atau host.
-- `dbraft-worker.service`: unit systemd untuk worker di EC2 dengan state persisten di `/var/lib/dbraft`.
-- `s3-backup-policy.json`: contoh IAM policy least privilege per prefix bucket. Ganti `REPLACE_BUCKET` dan `REPLACE_PREFIX`.
-- `scheduler-forwarder/index.py`: fungsi Lambda yang meneruskan EventBridge Scheduler ke `POST /backup` dengan delivery ID stabil.
+- `Dockerfile`: worker image with `dbraft`, `age`, `rclone`, and `postgresql-client` (Debian bookworm includes version 15; use the PGDG repository for PostgreSQL 16/17). For MongoDB, SQLite, or MySQL/MariaDB, also install the matching client tools in the image or on the host.
+- `dbraft-worker.service`: systemd unit for a worker on EC2 with persistent state in `/var/lib/dbraft`.
+- `s3-backup-policy.json`: example least-privilege IAM policy per bucket prefix. Replace `REPLACE_BUCKET` and `REPLACE_PREFIX`.
+- `scheduler-forwarder/index.py`: Lambda function that forwards EventBridge Scheduler to `POST /backup` with a stable delivery ID.
 
-## 1. Siapkan EC2 dan worker
+## 1. Prepare EC2 and the worker
 
-1. Buat instance EC2 kecil di subnet privat atau subnet dengan security group yang hanya mengizinkan akses masuk yang diperlukan. Pasang instance profile dengan policy S3 di atas (ganti placeholder sesuai bucket dan prefix, misalnya `dbraft/orders`).
-2. Pasang tool: `dbraft` (build dari `./cmd/dbraft` atau salin dari image), `age`, `age-keygen`, `rclone`, dan `postgresql-client` versi minimal versi server database. Buat user sistem `dbraft`.
-3. Buat `/etc/dbraft/worker.env` dengan pemilik `root:root` dan mode `0600` (dibaca systemd sebelum turun ke user `dbraft`). Isi minimal untuk PostgreSQL:
+1. Create a small EC2 instance in a private subnet, or a subnet with a security group that allows only the required inbound access. Attach an instance profile with the S3 policy above (replace the placeholders with your bucket and prefix, for example `dbraft/orders`).
+2. Install the tools: `dbraft` (built from `./cmd/dbraft` or copied from the image), `age`, `age-keygen`, `rclone`, and `postgresql-client` at least at the database server version. Create a `dbraft` system user.
+3. Create `/etc/dbraft/worker.env` owned by `root:root` with mode `0600` (systemd reads it before dropping to the `dbraft` user). Minimum contents for PostgreSQL:
 
    ```sh
    DBRAFT_SOURCE=postgres
    DBRAFT_LISTEN_ADDR=127.0.0.1:8080
    DBRAFT_STATE_DIR=/var/lib/dbraft/state
-   DBRAFT_WORKER_TOKEN=<token minimal 32 karakter>
-   DBRAFT_MANAGEMENT_TOKEN=<token lain minimal 32 karakter>
+   DBRAFT_WORKER_TOKEN=<token of at least 32 characters>
+   DBRAFT_MANAGEMENT_TOKEN=<another token of at least 32 characters>
    DBRAFT_REMOTE=s3:REPLACE_BUCKET/REPLACE_PREFIX
    DBRAFT_AGE_RECIPIENT=age1...
    DBRAFT_MANIFEST_KEY_FILE=/etc/dbraft/manifest.key
-   PGHOST=<endpoint database>
+   PGHOST=<database endpoint>
    PGPORT=5432
-   PGUSER=<role backup>
-   PGDATABASE=<nama database>
+   PGUSER=<backup role>
+   PGDATABASE=<database name>
    PGPASSFILE=/etc/dbraft/pgpass
    PGSSLROOTCERT=/etc/dbraft/ca.crt
    ```
 
-   Buat `manifest.key` dengan `openssl rand -out /etc/dbraft/manifest.key 32`, pemilik `dbraft:dbraft`, dan mode `0600` (atau `0400`). Simpan salinan kunci manifest dan age identity di lokasi pemulihan terpisah. Buat `pgpass` (dan `rclone.conf` bila dipakai) dengan pemilik `dbraft:dbraft` mode `0600`, serta CA dengan mode `0644`.
-4. Pastikan `rclone` dapat memakai bucket. Dengan instance profile, set konfigurasi rclone memakai kredensial instance:
+   Create `manifest.key` with `openssl rand -out /etc/dbraft/manifest.key 32`, owned by `dbraft:dbraft` with mode `0600` (or `0400`). Store copies of the manifest key and age identity in a separate recovery location. Create `pgpass` (and `rclone.conf` if used) owned by `dbraft:dbraft` with mode `0600`, and the CA with mode `0644`.
+4. Make sure that `rclone` can use the bucket. With an instance profile, configure rclone to use the instance credentials:
 
    ```sh
    export RCLONE_CONFIG=/etc/dbraft/rclone.conf
@@ -46,8 +46,8 @@ Kredensial database, age recipient, kunci manifest, token, dan konfigurasi rclon
    rclone lsf s3:REPLACE_BUCKET/REPLACE_PREFIX/
    ```
 
-   Untuk Docker, gunakan `-e DBRAFT_LISTEN_ADDR=0.0.0.0:8080`, mount direktori state (`/var/lib/dbraft`) secara read-write, mount file kredensial secara read-only (milik UID `10001` dengan mode `0600`/`0400`), dan publish port hanya ke jaringan privat. Image sudah memakai user non-root.
-5. Pasang unit systemd:
+   For Docker, use `-e DBRAFT_LISTEN_ADDR=0.0.0.0:8080`, mount the state directory (`/var/lib/dbraft`) read-write, mount credential files read-only (owned by UID `10001` with mode `0600`/`0400`), and publish the port only to the private network. The image already uses a non-root user.
+5. Install the systemd unit:
 
    ```sh
    sudo install -m 0644 deploy/aws/dbraft-worker.service /etc/systemd/system/dbraft-worker.service
@@ -55,26 +55,26 @@ Kredensial database, age recipient, kunci manifest, token, dan konfigurasi rclon
    sudo systemctl enable --now dbraft-worker
    ```
 
-   Server HTTP worker memakai HTTP biasa. Letakkan TLS reverse proxy di depannya (termasuk bila dipanggil Lambda di dalam VPC, karena forwarder mensyaratkan `https://`). Pakai contoh proxy di `deploy/sendmq-trigger.caddy` yang hanya meneruskan `POST /backup`; jangan teruskan `GET /backup` atau `/manage/*`.
+   The worker's HTTP server uses plain HTTP. Put a TLS reverse proxy in front of it (also when a Lambda inside the VPC calls it, because the forwarder requires `https://`). Use the example proxy in `deploy/sendmq-trigger.caddy`, which forwards only `POST /backup`. Do not forward `GET /backup` or `/manage/*`.
 
-6. Uji dari host worker dengan data sintetis: jalankan `dbraft check-config -source postgres`, lalu `dbraft backup -source postgres`, `dbraft restore-archive -id ...`, dan `pg_restore` ke database kosong terpisah. Ikat hasilnya ke [docs/validation.md](../../docs/validation.md).
+6. Test from the worker host with synthetic data: run `dbraft check-config -source postgres`, then `dbraft backup -source postgres`, `dbraft restore-archive -id ...`, and `pg_restore` to a separate empty database. Record the result in [docs/validation.md](../../docs/validation.md).
 
-## 2. IAM dan S3
+## 2. IAM and S3
 
-- Buat bucket dengan **Block Public Access** aktif, enkripsi default aktif, dan versioning sesuai kebijakan. Untuk Object Lock, buat bucket dengan Object Lock aktif sejak awal; validasi Object Lock dan pemisahan kredensial hapus ada di rencana pengembangan, belum ditegakkan worker.
-- Policy `s3-backup-policy.json` membatasi daftar, baca, tulis, dan hapus ke satu prefix. Pisahkan izin hapus ke kredensial atau role lain jika retensi dijalankan terpisah. Untuk worker yang tidak menjalankan retensi, hapus statement `DeleteBackupObjects`.
-- Kunci manifest dan age identity tidak boleh disimpan di bucket yang sama dengan arsip.
+- Create the bucket with **Block Public Access** enabled, default encryption enabled, and versioning according to policy. For Object Lock, create the bucket with Object Lock enabled from the start. Object Lock validation and separate delete credentials are in the development plan and are not yet enforced by the worker.
+- The `s3-backup-policy.json` policy limits list, read, write, and delete to one prefix. Move the delete permission to other credentials or another role if retention runs separately. For a worker that does not run retention, remove the `DeleteBackupObjects` statement.
+- The manifest key and age identity must not be stored in the same bucket as the archives.
 
-## 3. EventBridge Scheduler (opsional, pengganti SendMQ)
+## 3. EventBridge Scheduler (optional, replaces SendMQ)
 
-Gunakan Lambda `scheduler-forwarder/index.py` dengan runtime Python 3.12 di VPC yang sama dengan worker, atau arahkan ke endpoint HTTPS privat worker.
+Use the `scheduler-forwarder/index.py` Lambda with the Python 3.12 runtime in the same VPC as the worker, or point it to the worker's private HTTPS endpoint.
 
-1. Buat fungsi Lambda dari `deploy/aws/scheduler-forwarder/index.py`. Atur environment:
-   - `DBRAFT_WORKER_URL`: URL HTTPS yang berakhir `/backup`, misalnya `https://backup.example.com/backup`
-   - `DBRAFT_WORKER_TOKEN`: harus sama dengan `DBRAFT_WORKER_TOKEN` worker
-   Simpan token sebagai secret atau environment terenkripsi KMS; batasi izin baca ke fungsi ini saja.
-2. Beri role Lambda izin jaringan yang diperlukan (ENI di VPC bila memanggil alamat privat), dan role EventBridge Scheduler izin `lambda:InvokeFunction` ke fungsi tersebut.
-3. Buat schedule dengan AWS CLI. Ganti ARN, role, dan ekspresi cron:
+1. Create a Lambda function from `deploy/aws/scheduler-forwarder/index.py`. Set the environment:
+   - `DBRAFT_WORKER_URL`: HTTPS URL that ends in `/backup`, for example `https://backup.example.com/backup`
+   - `DBRAFT_WORKER_TOKEN`: must equal the worker's `DBRAFT_WORKER_TOKEN`
+   Store the token as a secret or a KMS-encrypted environment variable, and limit read permission to this function only.
+2. Give the Lambda role the network permissions it needs (an ENI in the VPC when it calls a private address), and give the EventBridge Scheduler role `lambda:InvokeFunction` on that function.
+3. Create a schedule with the AWS CLI. Replace the ARN, role, and cron expression:
 
    ```sh
    aws scheduler create-schedule \
@@ -85,23 +85,23 @@ Gunakan Lambda `scheduler-forwarder/index.py` dengan runtime Python 3.12 di VPC 
      --target '{"Arn":"arn:aws:lambda:ap-southeast-1:ACCOUNT:function:dbraft-scheduler-forwarder","RoleArn":"arn:aws:iam::ACCOUNT:role/dbraft-scheduler-role","Input":"{\"schedule_arn\":\"<aws.scheduler.schedule-arn>\",\"scheduled_time\":\"<aws.scheduler.scheduled-time>\"}"}'
    ```
 
-   Lambda membentuk delivery ID dari ARN jadwal dan waktu pemicu terjadwal. Retry untuk kejadian yang sama memakai delivery ID yang sama. Perbarui input pada jadwal yang masih mengirim field `id` saat menerapkan Lambda ini. Worker menjawab `202` dan menjalankan backup di latar belakang. Jika worker sedang sibuk, worker menjawab `503`. Atur retry atau alarm di sisi EventBridge.
+   The Lambda forms the delivery ID from the schedule ARN and the scheduled trigger time. Retries for the same occurrence use the same delivery ID. When you deploy this Lambda, update the input of schedules that still send the `id` field. The worker replies `202` and runs the backup in the background. If the worker is busy, it replies `503`. Configure retries or an alarm on the EventBridge side.
 
-## 4. Alert dan freshness
+## 4. Alerts and freshness
 
-- Kirim log worker ke CloudWatch Logs (driver `awslogs` untuk container, atau CloudWatch agent untuk systemd). Worker mencatat kegagalan dengan `event=backup_failed` dan ID eksekusi. Buat metric filter pada pola `"backup_failed"` dan alarm untuk nilai lebih dari nol.
-- Jalankan probe freshness dari jaringan privat secara berkala:
+- Send worker logs to CloudWatch Logs (the `awslogs` driver for containers, or the CloudWatch agent for systemd). The worker logs failures with `event=backup_failed` and the execution ID. Create a metric filter on the pattern `"backup_failed"` and an alarm for values above zero.
+- Run a freshness probe from the private network at regular intervals:
 
   ```sh
   curl -fsS -H "Authorization: Bearer $DBRAFT_MANAGEMENT_TOKEN" \
     "http://WORKER:8080/manage/backup-freshness?maxAgeSeconds=93600"
   ```
 
-  Respons non-`200` berarti `missing`, `stale`, atau error. Buat alarm untuk kegagalan probe. Jangan arahkan rute ini lewat proxy publik.
-- Pantau juga usia backup sukses terakhir, durasi, kuota bucket, dan ruang disk state.
+  A non-`200` response means `missing`, `stale`, or an error. Create an alarm for probe failures. Do not route this path through a public proxy.
+- Also monitor the age of the last successful backup, duration, bucket quota, and state disk space.
 
-## 5. Batasan yang belum tercakup
+## 5. Limitations not covered yet
 
-- Object Lock: worker belum menetapkan retensi objek. Jangan mengaktifkan penghapusan otomatis pada bucket dengan Object Lock sebelum fitur validasi selesai.
-- Image ini hanya memasang `postgresql-client` 15 dari Debian bookworm. Untuk PostgreSQL 16/17 gunakan repo PGDG, dan untuk MongoDB, SQLite, atau MySQL/MariaDB tambahkan tool client yang sesuai (`mongodb-database-tools`, `sqlite3`, `default-mysql-client` atau `mariadb-client`).
-- Contoh ini belum mencakup ECS/Fargate dengan EFS, KMS untuk secret, atau Terraform/CloudFormation. Gunakan Secrets Manager atau SSM Parameter Store untuk menyimpan token dan kunci di produksi.
+- Object Lock: the worker does not set object retention yet. Do not enable automatic deletion on a bucket with Object Lock before the validation feature is complete.
+- This image installs only `postgresql-client` 15 from Debian bookworm. For PostgreSQL 16/17, use the PGDG repository. For MongoDB, SQLite, or MySQL/MariaDB, add the matching client tools (`mongodb-database-tools`, `sqlite3`, `default-mysql-client`, or `mariadb-client`).
+- This example does not cover ECS/Fargate with EFS, KMS for secrets, or Terraform/CloudFormation. Use Secrets Manager or SSM Parameter Store to store tokens and keys in production.

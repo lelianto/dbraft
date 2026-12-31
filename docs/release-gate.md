@@ -18,12 +18,12 @@ A release may not be tagged GA while any mandatory gate below is unchecked. A pr
 
 ### Core reliability
 
-- [ ] All supported databases pass backup and restore E2E. Evidence: automated Go/CI drills for PostgreSQL, MongoDB, SQLite, MySQL, and MariaDB; live provider results in [validation.md](validation.md). Remaining live providers are listed under "Belum teruji".
+- [ ] All supported databases pass backup and restore E2E. Evidence: automated Go/CI drills for PostgreSQL, MongoDB, SQLite, MySQL, and MariaDB; live provider results in [validation.md](validation.md). Remaining live providers are listed under "Not yet tested".
 - [ ] Restored data and schema match the documented backup scope. Evidence: shared fixtures and verification queries in `tests/live/`, plus restore drill outputs in [validation.md](validation.md).
 - [ ] No silent backup failures. Evidence: worker records, failure events, alerts, and fail-closed upload checks; see [worker.md](worker.md).
 - [ ] Corrupted archives are always rejected. Evidence: signature verification, SHA-256 read-back, integrity scan tests (`TestScanReportsIntegrityIssues`), and restore negative tests.
 - [ ] Populated-target restore is rejected per policy. Evidence: PostgreSQL and MongoDB restore drills and dashboard restore tests.
-- [ ] Offline disaster recovery succeeds. Evidence: the [local MinIO test](validation.md#uji-live-otomatis) restores a separate ciphertext copy with native tools while the worker and object store are offline. Qualification on a replacement host remains open. See [recovery instructions](recovery.md).
+- [ ] Offline disaster recovery succeeds. Evidence: the [local MinIO test](validation.md#automated-live-tests) restores a separate ciphertext copy with native tools while the worker and object store are offline. Qualification on a replacement host remains open. See [recovery instructions](recovery.md).
 
 ### Security
 
@@ -37,7 +37,7 @@ A release may not be tagged GA while any mandatory gate below is unchecked. A pr
 ### Operations
 
 - [ ] Fresh Docker Compose install succeeds. Evidence: `tests/container-smoke.sh` and [docker-quickstart.md](docker-quickstart.md).
-- [ ] Upgrade and rollback are tested. Evidence: the [local MinIO worker drill](validation.md#uji-live-otomatis) exercised state reuse and restoring the same encrypted backup before and after rollback. Qualification of the complete deployment remains open. See [installation](installation.md).
+- [ ] Upgrade and rollback are tested. Evidence: the [local MinIO worker drill](validation.md#automated-live-tests) exercised state reuse and restoring the same encrypted backup before and after rollback. Qualification of the complete deployment remains open. See [installation](installation.md).
 - [ ] Worker restart and recovery are tested. Evidence: worker restart reconciliation tests and [worker.md](worker.md).
 - [ ] Failure notifications work. Evidence: external webhook tests and live alert evidence. SMTP and additional notification adapters remain tracked in open issues.
 - [ ] Storage failures and network interruptions are tested. Evidence: MinIO S3-compatible live test, storage failure tests, and integrity scan detection tests.
@@ -49,7 +49,7 @@ A release may not be tagged GA while any mandatory gate below is unchecked. A pr
 - [ ] A user can back up without founder help.
 - [ ] A user can restore without founder help.
 - [ ] Recovery material is stored safely.
-- [ ] Known limitations are published. Evidence: the "Known Coverage Limits" and "Belum teruji" sections in [README.md](../README.md) and [validation.md](validation.md).
+- [ ] Known limitations are published. Evidence: the "Known Coverage Limits" and "Not yet tested" sections in [README.md](../README.md) and [validation.md](validation.md).
 - [ ] At least 30 days of soak testing completed before GA.
 
 ## Current assessment
