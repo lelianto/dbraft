@@ -1,7 +1,8 @@
 import {createHash} from "node:crypto";
 import {join} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
-import {alertRequest, deliver, deliveryError, nativeChannels, nativeTarget, type AlertChannel, type AlertEvent, type AlertTarget, type DeliveryResult, type NativeChannel} from "./alert-channels";
+import {alertRequest, deliver, deliveryError, emailContent, nativeChannels, nativeTarget, type AlertChannel, type AlertEvent, type AlertTarget, type DeliveryResult, type NativeChannel} from "./alert-channels";
+import {emailTarget, sendMail, type EmailTarget} from "./smtp";
 import {sanitize} from "./audit";
 import {dbraftEnv} from "./env";
 import {managedConnections, managedEnabled, type ManagedConnection} from "./managed-connections";
@@ -26,7 +27,7 @@ function availableChannels(): AlertChannel[] {
     const host = nativeChannels[channel].host;
     return host !== undefined && hosts.delete(host);
   });
-  return hosts.size && !googleWorkspaces() ? ["webhook", ...native, "gotify", "ntfy"] : native;
+  return hosts.size && !googleWorkspaces() ? ["webhook", ...native, "gotify", "ntfy", "email"] : native;
 }
 
 type Delivery = DeliveryResult & {at: string; kind: string};
@@ -53,6 +54,20 @@ export function clearDeliveryRecord(connection: ManagedConnection) {
 
 function alertTarget(input: Record<string, unknown>): AlertTarget {
   const {channel = "webhook", webhook, bearer} = input;
+  if (channel === "email") {
+    let target: EmailTarget;
+    try {
+      target = emailTarget(input);
+    } catch (error) {
+      throw new RequestError(400, (error as Error).message);
+    }
+    // Like webhooks, email reaches an operator-chosen server, so it needs an approved host in self-hosted mode.
+    const host = new URL(target.webhook).hostname;
+    if (googleWorkspaces() || !allowedHosts().has(host)) {
+      throw new RequestError(400, `Add ${host} to DBRAFT_ALERT_HOSTS to send email alerts through it in self-hosted mode.`);
+    }
+    return target;
+  }
   if (isNative(channel)) {
     const {label, host} = nativeChannels[channel];
     const hosts = allowedHosts();
@@ -115,9 +130,16 @@ export async function sendNotification(connection: ManagedConnection, event: Ale
   if (!connection.alerts) throw new RequestError(409, "Save a notification destination before sending a notification.");
   const target = alertDestination(connection.alerts);
   const origin = dbraftEnv("DASHBOARD_ORIGIN", "DASHBOARD_ORIGIN");
-  const request = alertRequest(target, {id: connection.id, name: target.channel ? sanitize(connection.name, 200) : connection.name,
-    dashboard: origin && origin + "/dashboard", event}, key);
-  const result = await deliver(request, {fetch, sleep});
+  const message = {id: connection.id, name: target.channel ? sanitize(connection.name, 200) : connection.name,
+    dashboard: origin && origin + "/dashboard", event};
+  let result: DeliveryResult;
+  if (target.channel === "email") {
+    // The idempotency key becomes the Message-ID, so a mail system can drop a repeat.
+    const mail = await sendMail(target as EmailTarget, {...emailContent(message), messageId: key}, {sleep});
+    result = {delivered: mail.delivered, status: mail.code, attempts: mail.attempts};
+  } else {
+    result = await deliver(alertRequest(target, message, key), {fetch, sleep});
+  }
   try {
     const delivery: Delivery = {at: new Date().toISOString(), kind: event.kind, ...result};
     writeSetting(connection, deliveryKey, JSON.stringify(delivery));
@@ -132,6 +154,7 @@ const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(va
 // Identifies where incidents were sent, including recipients that share a delivery URL.
 function destination({alerts}: ManagedConnection) {
   if (alerts?.channel === "ntfy") return [alerts.channel, alerts.webhook, alerts.topic];
+  if (alerts?.channel === "email") return [alerts.channel, alerts.webhook, alerts.from, alerts.to];
   if (alerts?.channel === "gotify" || alerts?.channel === "pushover") {
     return [alerts.channel, alerts.webhook, alerts.appToken, alerts.userKey];
   }

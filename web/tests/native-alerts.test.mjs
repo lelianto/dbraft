@@ -61,7 +61,7 @@ test("Native channels deliver a real backup failure once and keep secrets privat
   const url = "/api/connections/notifications?database=" + source.id;
 
   const initial = await call(url, 200);
-  assert.deepEqual(initial.channels, ["webhook", "discord", "slack", "telegram", "pushover", "gotify", "ntfy"]);
+  assert.deepEqual(initial.channels, ["webhook", "discord", "slack", "telegram", "pushover", "gotify", "ntfy", "email"]);
   await call(url, 400, {action: "save", channel: "discord", webhook: channels.slack.webhook});
   await call(url, 400, {action: "save", channel: "telegram", botToken: "nope", chatId: "1"});
   await call(url, 400, {action: "save", channel: "pager", webhook: channels.slack.webhook});
@@ -163,7 +163,7 @@ test("a native channel needs its host approved", {timeout: 60_000}, async t => {
   const dashboard = await startDashboard(t, {DBRAFT_ALERT_HOSTS: "notify.invalid,hooks.slack.com"});
   const source = await dashboard.connect("Orders");
   const url = "/api/connections/notifications?database=" + source.id;
-  assert.deepEqual((await dashboard.call(url, 200)).channels, ["webhook", "slack", "gotify", "ntfy"]);
+  assert.deepEqual((await dashboard.call(url, 200)).channels, ["webhook", "slack", "gotify", "ntfy", "email"]);
   const refused = await dashboard.call(url, 400, {action: "save", ...channels.telegram});
   assert.match(refused.error, /api\.telegram\.org/);
   await dashboard.call(url, 200, {action: "save", ...channels.slack});

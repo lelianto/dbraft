@@ -1,9 +1,11 @@
 // Notification channel formats and delivery. Kept free of server state so it can be tested directly.
 export type NativeChannel = "discord" | "slack" | "telegram" | "gotify" | "pushover" | "ntfy";
-export type AlertChannel = "webhook" | NativeChannel;
+export type AlertChannel = "webhook" | NativeChannel | "email";
 export type AlertTarget = {
   channel?: AlertChannel; webhook: string; bearer?: string; chatId?: string; appToken?: string; userKey?: string;
   topic?: string; username?: string; password?: string;
+  // Email only. The webhook field holds smtp://host:port or smtps://host:port.
+  security?: "tls" | "starttls"; from?: string; to?: string[];
 };
 export type AlertEvent = {
   kind: string;
@@ -119,6 +121,13 @@ function describe(kind: string): [Severity, string, string] {
   if (kind.startsWith("integrity-")) {
     return ["Critical", "Backup failed verification", "Do not rely on this archive. Run a new backup and verify it in Recovery."];
   }
+  if (kind === "restore-drill-failed" || kind === "restore-drill-missed") {
+    return ["Critical", kind.endsWith("failed") ? "Restore drill failed" : "Restore drill missed",
+      "Open Recovery to see why, fix the cause, and run the drill again."];
+  }
+  if (kind.startsWith("restore-drill-") && kind.endsWith("-exceeded")) {
+    return ["Warning", "Recovery objective missed", "The last restore drill took longer or restored older data than the objective allows."];
+  }
   switch (kind) {
     case "failed": return ["Critical", "Backup failed", "Check the worker log, fix the cause, and run the backup again."];
     case "stalled": return ["Critical", "Backup stalled", "The run passed its deadline. Check the worker and run the backup again."];
@@ -137,18 +146,10 @@ const clip = (value: string, limit: number) => value.length > limit ? value.slic
 const escapeDiscord = (value: string) => value.replace(/[\\`*_~|>#[\]()<@:-]/g, "\\$&");
 const escapeSlack = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-export function alertRequest(target: AlertTarget, message: AlertMessage, key: string): AlertRequest {
-  const {event, dashboard} = message;
-  const headers = {"Content-Type": "application/json"};
-  const channel = target.channel ?? "webhook";
-  if (channel === "webhook") {
-    return {url: target.webhook, headers: {...headers, "Idempotency-Key": key, ...(target.bearer && {Authorization: "Bearer " + target.bearer})},
-      body: {database: message.id, name: message.name, ...event}};
-  }
-
+// The selected, human-readable parts of an alert. Other event fields are never sent.
+function summarize({event, name}: AlertMessage) {
   const [severity, title, action] = describe(event.kind);
-  const heading = `${severity}: ${title}`;
-  const fields: [string, string][] = [["Connection", clip(message.name, 200)]];
+  const fields: [string, string][] = [["Connection", clip(name, 200)]];
   if (event.execution) fields.push(["Backup ID", clip(event.execution, 200)]);
   if (event.since) fields.push(["Since", clip(event.since, 40)]);
   if (event.destinations?.length) fields.push(["Backup destinations needing attention", event.destinations.join(", ")]);
@@ -156,6 +157,31 @@ export function alertRequest(target: AlertTarget, message: AlertMessage, key: st
   if (event.usedPercent !== undefined) {
     fields.push(["Storage used", `${event.usedPercent}%` + (event.thresholdPercent === undefined ? "" : ` (limit ${event.thresholdPercent}%)`)]);
   }
+  return {severity, heading: `${severity}: ${title}`, action, fields};
+}
+
+/** Plain-text email subject and body. Values are kept on one line so they cannot add headers or fake sections. */
+export function emailContent(message: AlertMessage) {
+  const {heading, action, fields} = summarize(message);
+  const line = (value: string) => value.replace(/[\r\n\t]+/g, " ");
+  return {
+    subject: line(`${heading} (${fields[0][1]})`),
+    text: [...fields.map(([name, value]) => `${name}: ${line(value)}`), "", action,
+      ...(message.dashboard ? ["", line(message.dashboard)] : [])].join("\n"),
+  };
+}
+
+export function alertRequest(target: AlertTarget, message: AlertMessage, key: string): AlertRequest {
+  const {event, dashboard} = message;
+  const headers = {"Content-Type": "application/json"};
+  const channel = target.channel ?? "webhook";
+  if (channel === "email") throw Error("Email alerts are sent over SMTP.");
+  if (channel === "webhook") {
+    return {url: target.webhook, headers: {...headers, "Idempotency-Key": key, ...(target.bearer && {Authorization: "Bearer " + target.bearer})},
+      body: {database: message.id, name: message.name, ...event}};
+  }
+
+  const {severity, heading, action, fields} = summarize(message);
 
   if (channel === "discord") {
     return {url: target.webhook, headers, body: {
@@ -267,6 +293,12 @@ export async function deliver({url, headers, body, channel}: AlertRequest, io: {
 
 export function deliveryError(channel: AlertChannel, status: number) {
   if (channel === "webhook") return status ? "The webhook rejected the notification." : "The webhook could not be reached.";
+  if (channel === "email") {
+    if (status === 535 || status === 534 || status === 530) return "The SMTP server rejected the username or password.";
+    if (status >= 500) return "The SMTP server rejected the message. Check the sender and recipient addresses.";
+    if (status >= 400) return "The SMTP server is temporarily unavailable. Try again later.";
+    return "The SMTP server could not be reached over a trusted TLS connection. Check the host, port, security mode and certificate.";
+  }
   const {label} = nativeChannels[channel];
   if (status === 429) return `${label} is limiting requests. Try again later.`;
   if (status === 0 || status >= 500) return `${label} is unavailable. Try again later.`;
