@@ -93,6 +93,27 @@ Retention never deletes on its own. A deletion needs a fresh dry run on the work
 Selections cannot be forged: a wrong confirmation, unknown fields, invalid or duplicate IDs, more than 100 IDs, a weaker policy in the query, and IDs outside the fresh dry run are all rejected (`go test ./internal/worker -run TestRetentionSelectionCannotBeForged`).
 
 The dashboard leases cover one dashboard process. A restore run with the CLI on another host is not visible to retention, so pause retention while restoring by hand.
+## Restore correctness (RS-01 to RS-15)
+
+Every failure case must exit with an error, publish no output file, and leave the target database unchanged. Archive-level tests use a local `rclone` destination with real `age` encryption. PostgreSQL cases run in CI through `tests/restore-drill.sh` and `tests/live/minio.sh`. Archive-level evidence from 2027-01-01.
+
+| ID | Scenario | Expected behavior | Test |
+| --- | --- | --- | --- |
+| RS-01 | Empty target | `dbraft restore` by ID and by manifest fills an empty database, and the rows match. | `tests/restore-drill.sh` (`restore_direct_by_id`, `restore_direct_by_manifest`), `tests/live/minio.sh` |
+| RS-02 | Populated target | A target with a table or user-defined default privileges is refused and keeps its data. | `tests/restore-drill.sh` (`restore_direct_occupied`, `restore_direct_default_acl`), `tests/live/minio.sh` |
+| RS-03 | Wrong key | The wrong `age` identity fails with `ErrDecryption`. A manifest signed with another manifest key fails before download. | `go test ./internal/remote -run TestRS03` |
+| RS-04 | Corrupted archive | A flipped byte, truncation, an extra byte, or an empty object fails verification and every restore path. | `go test ./internal/remote -run TestRS04` |
+| RS-05 | Modified manifest | A change to the size, digest, path, time, key ID, compression record, or signature, or a missing signature, is refused. Unknown fields in a local manifest are refused. | `go test ./internal/remote -run TestRS05`, `tests/live/minio.sh` |
+| RS-06 | Older format | Default archives still write the version 1 manifest shape, which restores. Version 1 and keyring version 2 manifests both restore after rotation. | `go test ./internal/remote -run 'TestRS06\|TestPipelineKeyringRotation'` |
+| RS-07 | Different database | A backup of `backup_source` restores into `restore_target` and other named databases. The dashboard refuses a restore into the source address. | `tests/restore-drill.sh` |
+| RS-08 | Without the dashboard | Restores use the CLI only. | `tests/restore-drill.sh` |
+| RS-09 | Without a DBRaft server | `restore-archive` and `restore` run with no worker process. A manual run on 2026-12-31 also restored a copy with `age` and `pg_restore` while the worker and MinIO were stopped. | `tests/restore-drill.sh`, manual evidence above |
+| RS-10 | After source host loss | Partly covered. Recovery needs only the identity, the manifest key, and the archive with its manifest. The offline Recovery Kit is built and checked from a real MinIO backup. A full rebuild on a new host is a manual step in [recovery.md](recovery.md). | `tests/live/minio.sh` |
+| RS-11 | Interrupted restore | Cancelling during the download returns `context.Canceled` promptly and leaves no file. A PostgreSQL restore that fails partway is rolled back and the target stays empty. | `go test ./internal/remote -run TestRS11`, `tests/restore-drill.sh` (`restore_direct_rollback`) |
+| RS-12 | Incompatible version | Manifest versions other than 1 and 2 are refused, even with a valid signature. | `go test ./internal/remote -run TestRS12` |
+| RS-13 | Resource bounds | A bounded restore refuses ciphertext above the limit before decrypting and accepts an archive at the limit. | `go test ./internal/remote -run TestRS13` |
+| RS-14 | Key rotation | Partly covered. Backups signed before and after a manifest key rotation verify and restore. Rotating the `age` identity is not tested: older archives need the older identity. | `go test ./internal/remote -run TestPipelineKeyringRotation` |
+| RS-15 | Concurrent restores | Four restores of one backup to separate files all succeed. Two restores to the same file produce one success and no overwrite. Two database restores into one target produce exactly one success. | `go test ./internal/remote -run TestRS15`, `tests/restore-drill.sh` (`restore_direct_race`) |
 
 ## Not yet tested
 
