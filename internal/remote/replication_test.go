@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/lelianto/dbraft/internal/storage"
 )
 
 type sourceFunc func()
@@ -85,6 +88,10 @@ func newReplicaFixture(t *testing.T) replicaFixture {
 		t.Fatal(err)
 	}
 	script := `#!/bin/sh
+if [ "$1" = cat ] && [ -n "$FAIL_MANIFEST" ] && [ "$3" = "$FAIL_MANIFEST" ] && [ ! -e "$FAIL_COUNT" ]; then
+  echo 1 > "$FAIL_COUNT"
+  exit "$FAIL_MANIFEST_EXIT"
+fi
 if [ "$1" = copyto ] && [ -n "$FAIL_DIR" ]; then
   for arg in "$@"; do
     case "$arg" in *"$FAIL_DIR"*)
@@ -100,6 +107,8 @@ exec '` + real + `' "$@"
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAIL_DIR", "")
+	t.Setenv("FAIL_MANIFEST", "")
+	t.Setenv("FAIL_MANIFEST_EXIT", "1")
 	t.Setenv("FAIL_COUNT", filepath.Join(dir, "fail-count"))
 	t.Setenv("FAIL_TIMES", "0")
 	old := replicaBackoff
@@ -161,6 +170,38 @@ func TestRunWithReplicasRetriesATransientFailure(t *testing.T) {
 	_, results, err := RunWithReplicas(context.Background(), fixture{}, f.recipient, f.dest("primary"), []string{f.dest("mirror")}, "retry.age", nil)
 	if err != nil || statuses(results) != "primary=verified,replica=verified" || results[1].Attempts != 2 {
 		t.Fatalf("retry: %v %+v", err, results)
+	}
+}
+
+func TestReplicaRetriesWhenReadingExistingManifestFails(t *testing.T) {
+	f := newReplicaFixture(t)
+	ctx := context.Background()
+	primary, mirror := f.dest("primary"), f.dest("mirror")
+	result, _, err := RunWithReplicas(ctx, fixture{}, f.recipient, primary, []string{mirror}, "existing.age", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := (Catalog{Destination: primary}).Verify(ctx, "existing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := loadManifestKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAIL_MANIFEST", mirror+"/existing.age.json")
+	spec := storage.ObjectSpec{Key: "existing.age", Bytes: result.Bytes, SHA256: result.SHA256, Encrypted: true, Encryption: "age"}
+	for _, tc := range []struct{ name, exitCode string }{{"unavailable", "1"}, {"temporarily missing", "4"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("FAIL_MANIFEST_EXIT", tc.exitCode)
+			t.Setenv("FAIL_COUNT", filepath.Join(t.TempDir(), "attempt"))
+			results := []DestinationResult{{Status: "verified"}, {Destination: mirror, Status: "skipped"}}
+			ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			defer cancel()
+			if err := replicate(ctx, keys, filepath.Join(f.root, "primary", spec.Key), spec, manifest, []string{mirror}, results); err != nil || results[1].Attempts != 2 || results[1].Status != "verified" {
+				t.Fatalf("retry after reading existing manifest: %+v, %v", results[1], err)
+			}
+		})
 	}
 }
 

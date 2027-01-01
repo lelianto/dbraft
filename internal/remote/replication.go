@@ -89,19 +89,15 @@ func ValidateDestinations(primary string, replicas []string) error {
 // copies the same ciphertext to each replica with its own signed manifest. It
 // succeeds only when every destination is verified. Replicas are skipped when
 // the primary fails, and each replica is retried a bounded number of times.
-func RunWithReplicas(ctx context.Context, src backup.Source, recipient, primary string, replicas []string, name string, beforeUpload func() error) (backup.Result, []DestinationResult, error) {
+func RunWithReplicas(ctx context.Context, src backup.Source, recipient, primary string, replicas []string, name string, beforeUpload func(backup.Result) error) (backup.Result, []DestinationResult, error) {
 	if err := ValidateDestinations(primary, replicas); err != nil {
 		return backup.Result{}, nil, err
-	}
-	var check func(backup.Result) error
-	if beforeUpload != nil {
-		check = func(backup.Result) error { return beforeUpload() }
 	}
 	mode, err := compressionMode()
 	if err != nil {
 		return backup.Result{}, nil, err
 	}
-	result, results, err := runEncrypted(ctx, src, recipient, primary, replicas, name, mode, check)
+	result, results, err := runEncrypted(ctx, src, recipient, primary, replicas, name, mode, beforeUpload)
 	if err != nil && len(replicas) > 0 {
 		err = &ReplicationError{Results: results, Err: err}
 	}
@@ -185,6 +181,13 @@ func publishReplica(ctx context.Context, keys manifestKeys, local string, spec s
 	err = backend.PutManifest(ctx, spec.Key+".json", data)
 	if errors.Is(err, storage.ErrAlreadyExists) {
 		existing, verifyErr := (Catalog{Destination: destination}).authenticatedManifest(ctx, strings.TrimSuffix(spec.Key, ".age"))
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if verifyErr != nil && (!errors.Is(verifyErr, ErrUnverified) ||
+			errors.Is(verifyErr, ErrStorageUnavailable) || errors.Is(verifyErr, storage.ErrNotFound)) {
+			return fmt.Errorf("cannot read existing replica manifest: %w", verifyErr)
+		}
 		if verifyErr != nil || existing.SHA256 != m.SHA256 || existing.Bytes != m.Bytes {
 			return permanentError{errors.New("a different manifest already uses this backup name")}
 		}

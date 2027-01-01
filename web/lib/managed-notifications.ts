@@ -176,7 +176,8 @@ function writeIncident(connection: ManagedConnection, key: string, op: "has" | "
 }
 
 async function report(connection: ManagedConnection, event: AlertEvent) {
-  const key = "notification-" + digest([destination(connection), event]);
+  const {destinations, ...incident} = event;
+  const key = "notification-" + digest([destination(connection), incident]);
   if (writeIncident(connection, key, "has")) return;
   await sendNotification(connection, event, key);
   writeIncident(connection, key, "put");
@@ -267,8 +268,11 @@ export async function monitorConnectionNotifications(connection: ManagedConnecti
   }
   writeIncident(connection, "notification-" + digest([destination(connection), availability]), "clear");
   const {items} = await alertResponse.json();
-  for (const item of items as Array<{id: string; kind: string; since: string}>) {
-    await report(connection, {kind: item.kind, execution: item.id, since: item.since});
+  for (const item of items as Array<{id: string; kind: string; since: string; destinations?: unknown}>) {
+    const destinations = Array.isArray(item.destinations) ? item.destinations
+      .filter(value => typeof value === "string" && /^[A-Za-z0-9_-]+:[A-Za-z0-9_/-]*$/.test(value))
+      .slice(0, 5).map(value => value.slice(0, 180)) : [];
+    await report(connection, {kind: item.kind, execution: item.id, since: item.since, ...(destinations.length && {destinations})});
   }
   const storageResponse = await fetchWorker("storage").catch(() => undefined);
   const storageBody = storageResponse?.ok ? await storageResponse.json().catch(() => null) : null;

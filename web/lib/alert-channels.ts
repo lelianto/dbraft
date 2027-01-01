@@ -9,6 +9,7 @@ export type AlertEvent = {
   kind: string;
   execution?: string;
   since?: string;
+  destinations?: string[];
   usedPercent?: number;
   thresholdPercent?: number;
   warningPercent?: number;
@@ -150,6 +151,7 @@ export function alertRequest(target: AlertTarget, message: AlertMessage, key: st
   const fields: [string, string][] = [["Connection", clip(message.name, 200)]];
   if (event.execution) fields.push(["Backup ID", clip(event.execution, 200)]);
   if (event.since) fields.push(["Since", clip(event.since, 40)]);
+  if (event.destinations?.length) fields.push(["Backup destinations needing attention", event.destinations.join(", ")]);
   if (event.kind.startsWith("integrity-")) fields.push(["Problem", clip(event.kind.slice(10), 60)]);
   if (event.usedPercent !== undefined) {
     fields.push(["Storage used", `${event.usedPercent}%` + (event.thresholdPercent === undefined ? "" : ` (limit ${event.thresholdPercent}%)`)]);

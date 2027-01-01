@@ -76,6 +76,15 @@ test("Native channels deliver a real backup failure once and keep secrets privat
     Authorization: "Basic " + Buffer.from("admin:e2e-test-password-at-least-32-characters").toString("base64"),
     Origin: dashboard.origin, "x-backup-action": "run"}}).then(r => assert.notEqual(r.status, 200));
   await writeFile(source.file, original);
+  const recordPath = join(dashboard.state, source.id, "worker", "nightly_fail.json");
+  const record = JSON.parse(await readFile(recordPath, "utf8"));
+  record.Destinations = [
+    {destination: "primary:orders", role: "primary", status: "verified", attempts: 1},
+    {destination: "mirror:orders", role: "replica", status: "failed", attempts: 3},
+  ];
+  await writeFile(recordPath, JSON.stringify(record));
+  const alerts = await call(`/api/manage?view=alerts&database=${source.id}`, 200);
+  assert.deepEqual(alerts.items.find(item => item.id === "nightly_fail").destinations, ["mirror:orders"]);
 
   for (const [name, settings] of Object.entries({...channels, ...pushChannels})) {
     await t.test(name, async () => {
@@ -122,7 +131,8 @@ test("Native channels deliver a real backup failure once and keep secrets privat
       await call(url, 200, {action: "evaluate"});
       assert.equal(mock.received.length, 1, "one incident is delivered once");
       const text = JSON.stringify(mock.received[0].body).replaceAll("\\\\", "");
-      for (const part of ["Backup failed", "Orders", "nightly_fail", dashboard.origin + "/dashboard"]) assert.ok(text.includes(part), part);
+      for (const part of ["Backup failed", "Orders", "nightly_fail", "mirror:orders", dashboard.origin + "/dashboard"]) assert.ok(text.includes(part), part);
+      assert.equal(text.includes("primary:orders"), false);
 
       // Switching the destination back does not repeat an incident it already received.
       await call(url, 200, {action: "save", ...settings});

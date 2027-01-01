@@ -1,12 +1,14 @@
 package tests
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The CLI backs up to DBRAFT_REMOTE and every DBRAFT_REPLICA_REMOTES entry, and
@@ -66,5 +68,69 @@ func TestBackupWritesEveryReplica(t *testing.T) {
 	failure(t, dir, shared, "own rclone remote", binary, "backup", "-source", "sqlite")
 	if entries, _ := os.ReadDir(filepath.Join(dir, "primary")); len(entries) != 2 {
 		t.Fatalf("a rejected configuration still wrote to the primary: %d objects", len(entries))
+	}
+
+	primary := "primary:" + filepath.Join(dir, "primary")
+	mirror := "mirror:" + filepath.Join(dir, "mirror")
+	for _, tc := range []struct {
+		name, hex, wanted  string
+		different, removed bool
+	}{
+		{"removed mirror", "1", "failed", false, true},
+		{"different ciphertext", "2", "failed", true, false},
+		{"both copies match", "3", "succeeded", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := "smq-" + strings.Repeat(tc.hex, 64)
+			configured := mirror
+			if tc.removed || tc.different {
+				command(t, dir, append(env, "DBRAFT_REPLICA_REMOTES="), binary, "remote-sqlite", "-name", id+".age")
+				if tc.different {
+					command(t, dir, append(env, "DBRAFT_REPLICA_REMOTES=", "DBRAFT_REMOTE="+mirror), binary, "remote-sqlite", "-name", id+".age")
+				} else {
+					configured = ""
+				}
+			} else {
+				command(t, dir, env, binary, "remote-sqlite", "-name", id+".age")
+			}
+			var manifest struct{ SHA256 string }
+			if err := json.Unmarshal([]byte(read(t, filepath.Join(dir, "primary", id+".age.json"))), &manifest); err != nil {
+				t.Fatal(err)
+			}
+			state := t.TempDir()
+			recordPath := filepath.Join(state, id+".json")
+			record, err := json.Marshal(map[string]any{"ID": id, "Status": "running", "Started": time.Now(), "UploadState": "started",
+				"UploadPlan": map[string]any{"Destinations": []string{primary, mirror}, "SHA256": manifest.SHA256}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, recordPath, string(record))
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, binary, "serve")
+			cmd.Env = append(os.Environ(), append(env, "DBRAFT_REPLICA_REMOTES="+configured,
+				"DBRAFT_STATE_DIR="+state, "DBRAFT_SOURCE=sqlite", "DBRAFT_LISTEN_ADDR=127.0.0.1:0", "DBRAFT_WORKER_TOKEN="+strings.Repeat("w", 32))...)
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() { cancel(); _ = cmd.Wait() }()
+			for {
+				var saved struct{ Status string }
+				if err := json.Unmarshal([]byte(read(t, recordPath)), &saved); err != nil {
+					t.Fatal(err)
+				}
+				if saved.Status != "running" {
+					if saved.Status != tc.wanted {
+						t.Fatalf("restart recorded %s, want %s", saved.Status, tc.wanted)
+					}
+					return
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatal("worker did not finish recovery")
+				case <-time.After(100 * time.Millisecond):
+				}
+			}
+		})
 	}
 }

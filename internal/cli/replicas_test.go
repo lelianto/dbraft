@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/lelianto/dbraft/internal/worker"
 )
 
 func TestReplicaDestinationsFromEnvironment(t *testing.T) {
@@ -29,26 +32,31 @@ func TestReplicaDestinationsFromEnvironment(t *testing.T) {
 }
 
 func TestReconcileRequiresEveryDestination(t *testing.T) {
-	state := func(complete bool, err error) func(context.Context, string) (bool, error) {
-		return func(context.Context, string) (bool, error) { return complete, err }
-	}
-	outage := errors.New("outage")
+	primary, mirror := "primary:copies", "mirror:copies"
+	digest := strings.Repeat("a", 64)
+	plan := &worker.UploadPlan{Destinations: []string{primary, mirror}, SHA256: digest}
 	for name, tc := range map[string]struct {
-		primary  func(context.Context, string) (bool, error)
-		replicas []func(context.Context, string) (bool, error)
+		plan     *worker.UploadPlan
+		digests  map[string]string
+		outage   string
 		complete bool
 		fails    bool
 	}{
-		"no replicas":             {state(true, nil), nil, true, false},
-		"all complete":            {state(true, nil), []func(context.Context, string) (bool, error){state(true, nil), state(true, nil)}, true, false},
-		"nothing uploaded":        {state(false, nil), []func(context.Context, string) (bool, error){state(false, nil)}, false, false},
-		"replica missing":         {state(true, nil), []func(context.Context, string) (bool, error){state(false, nil)}, false, true},
-		"replica unreadable":      {state(true, nil), []func(context.Context, string) (bool, error){state(false, outage)}, false, true},
-		"replica without primary": {state(false, nil), []func(context.Context, string) (bool, error){state(true, nil)}, false, true},
-		"primary unreadable":      {state(false, outage), nil, false, true},
+		"all complete":       {plan, map[string]string{primary: digest, mirror: digest}, "", true, false},
+		"replica missing":    {plan, map[string]string{primary: digest}, "", false, true},
+		"replica unreadable": {plan, map[string]string{primary: digest}, mirror, false, true},
+		"unexpected digest":  {plan, map[string]string{primary: digest, mirror: strings.Repeat("b", 64)}, "", false, true},
+		"pending and absent": {nil, nil, "", false, false},
+		"legacy upload":      {nil, map[string]string{primary: digest}, "", false, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			complete, err := reconcileDestinations(tc.primary, tc.replicas)(context.Background(), "id")
+			verify := func(_ context.Context, destination, _ string) (string, error) {
+				if destination == tc.outage {
+					return "", errors.New("outage")
+				}
+				return tc.digests[destination], nil
+			}
+			complete, err := reconcileDestinations([]string{primary}, verify)(context.Background(), worker.Record{ID: "id", UploadPlan: tc.plan})
 			if complete != tc.complete || (err != nil) != tc.fails {
 				t.Fatalf("got %v, %v", complete, err)
 			}

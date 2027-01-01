@@ -29,7 +29,7 @@ func LockStateDirectory(dir string) (*os.File, error) {
 }
 
 // StartRecovery claims the worker slot before HTTP starts accepting new backups.
-func (w *Worker) StartRecovery(ctx context.Context, reconcile func(context.Context, string) (bool, error)) (<-chan struct{}, error) {
+func (w *Worker) StartRecovery(ctx context.Context, reconcile func(context.Context, Record) (bool, error)) (<-chan struct{}, error) {
 	if reconcile == nil || !w.mu.TryLock() {
 		return nil, errors.New("cannot start recovery")
 	}
@@ -52,7 +52,7 @@ func (w *Worker) StartRecovery(ctx context.Context, reconcile func(context.Conte
 			w.delivery.Store(&record)
 			path := filepath.Join(w.dir, record.ID+".json")
 			_, err := w.finish(ctx, record, path, func(ctx context.Context, id string, beforeUpload func() error) error {
-				complete, err := reconcile(ctx, id)
+				complete, err := reconcile(ctx, record)
 				if err != nil || complete {
 					return err
 				}

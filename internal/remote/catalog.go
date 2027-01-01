@@ -27,7 +27,7 @@ var ErrStorageUnavailable = errors.New("backup storage unavailable")
 
 func manifestReadError(err error) error {
 	if errors.Is(err, storage.ErrNotFound) {
-		return ErrUnverified
+		return fmt.Errorf("%w: %w", ErrUnverified, storage.ErrNotFound)
 	}
 	return fmt.Errorf("%w: %w", ErrUnverified, ErrStorageUnavailable)
 }
@@ -57,17 +57,20 @@ func (c Catalog) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// Reconcile verifies the original archive or proves both objects are absent before retry.
-func (c Catalog) Reconcile(ctx context.Context, id string) (bool, error) {
+// Reconcile returns the verified ciphertext digest, or an empty digest when both objects are absent.
+func (c Catalog) Reconcile(ctx context.Context, id string) (string, error) {
 	if !backupID.MatchString(id) {
-		return false, ErrUnverified
+		return "", ErrUnverified
 	}
 	ids, err := c.list(ctx, id)
 	if err != nil || len(ids) == 0 {
-		return false, err
+		return "", err
 	}
-	_, err = c.Verify(ctx, id)
-	return err == nil, err
+	manifest, err := c.Verify(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	return manifest.SHA256, nil
 }
 
 func (c Catalog) list(ctx context.Context, id string) ([]string, error) {

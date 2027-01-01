@@ -33,9 +33,19 @@ type Record struct {
 	Trigger     string     `json:",omitempty"`
 	// Destinations holds one result per storage destination when the runner reports them.
 	Destinations []remote.DestinationResult `json:",omitempty"`
+	UploadPlan   *UploadPlan                `json:",omitempty"`
 }
 
-type destinationSink struct{ results []remote.DestinationResult }
+// UploadPlan ties an upload to its staged ciphertext and original destinations.
+type UploadPlan struct {
+	Destinations []string
+	SHA256       string
+}
+
+type destinationSink struct {
+	results []remote.DestinationResult
+	plan    *UploadPlan
+}
 type destinationSinkKey struct{}
 
 // ReportDestinations records per-destination results for the execution that
@@ -43,6 +53,14 @@ type destinationSinkKey struct{}
 func ReportDestinations(ctx context.Context, results []remote.DestinationResult) {
 	if sink, ok := ctx.Value(destinationSinkKey{}).(*destinationSink); ok {
 		sink.results = slices.Clone(results)
+	}
+}
+
+// PlanUpload supplies the upload boundary with the staged archive's provenance.
+func PlanUpload(ctx context.Context, plan UploadPlan) {
+	if sink, ok := ctx.Value(destinationSinkKey{}).(*destinationSink); ok {
+		plan.Destinations = slices.Clone(plan.Destinations)
+		sink.plan = &plan
 	}
 }
 
@@ -229,14 +247,15 @@ func (w *Worker) finish(ctx context.Context, rec Record, path string, run backup
 		ctx, cancel = context.WithDeadline(ctx, *rec.Deadline)
 	}
 	defer cancel()
+	sink := &destinationSink{}
 	beforeUpload := func() error {
 		if rec.UploadState != uploadPending {
 			return nil
 		}
 		rec.UploadState = uploadStarted
+		rec.UploadPlan = sink.plan
 		return saveRecord(w.dir, path, rec, false)
 	}
-	sink := &destinationSink{}
 	err := run(context.WithValue(ctx, destinationSinkKey{}, sink), rec.ID, beforeUpload)
 	if sink.results != nil {
 		rec.Destinations = sink.results

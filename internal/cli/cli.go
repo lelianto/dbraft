@@ -317,10 +317,6 @@ func serve() error {
 	if err != nil {
 		return err
 	}
-	replicaChecks := make([]func(context.Context, string) (bool, error), 0, len(replicas))
-	for _, replica := range replicas {
-		replicaChecks = append(replicaChecks, remote.Catalog{Destination: replica}.Reconcile)
-	}
 	drill, err := configureRestoreDrill(source, catalog)
 	if err != nil {
 		return err
@@ -382,7 +378,10 @@ func serve() error {
 		return err
 	}
 	defer listener.Close()
-	done, err := w.StartRecovery(ctx, reconcileDestinations(catalog.Reconcile, replicaChecks))
+	verify := func(ctx context.Context, destination, id string) (string, error) {
+		return (remote.Catalog{Destination: destination}).Reconcile(ctx, id)
+	}
+	done, err := w.StartRecovery(ctx, reconcileDestinations(append([]string{catalog.Destination}, replicas...), verify))
 	if err != nil {
 		stop()
 		return err
