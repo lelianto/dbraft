@@ -90,7 +90,11 @@ async function recoverArchive(connection: ManagedConnection, dir: string, body: 
 function selectedBackup(body: Record<string, unknown>) {
   const {id, manifest} = body;
   if (typeof id === "string") return backupID.test(id) ? id : undefined;
-  const path = manifest && typeof manifest === "object" ? (manifest as {Path?: unknown}).Path : undefined;
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) return undefined;
+  // Go matches manifest fields case-insensitively. Reject ambiguous selections before using either spelling.
+  const paths = Object.entries(manifest).filter(([field]) => field.toLowerCase() === "path");
+  if (paths.length > 1) throw new RequestError(400, "The manifest must contain a single archive path.");
+  const path = paths[0]?.[1];
   if (typeof path !== "string" || !path.endsWith(".age")) return undefined;
   const name = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf(":")) + 1, -".age".length);
   return backupID.test(name) ? name : undefined;
