@@ -50,14 +50,19 @@ export async function smtpServer(t, certs, behavior = {}) {
       if (inData) {
         if (line === ".") {
           inData = false;
-          reply(behavior.dataReply ?? "250 2.0.0 queued");
+          if (behavior.dropAfterData) out.destroy();
+          else if (behavior.sevenBitOnly && session.data.split("\n").some(part => part.length > 998 || /[^\x00-\x7f]/.test(part))) {
+            reply("554 Expected 7-bit data and SMTP line lengths");
+          } else reply(behavior.dataReply ?? "250 2.0.0 queued");
         } else session.data += line + "\n";
         return;
       }
       const verb = line.split(" ")[0].toUpperCase();
       if (verb === "EHLO") {
         const extensions = [...(!session.tls && behavior.starttls !== false ? ["STARTTLS"] : []), ...(session.tls ? ["AUTH PLAIN LOGIN"] : [])];
-        out.write(["250-localhost", ...extensions.map(e => "250-" + e), "250 8BITMIME"].join("\r\n") + "\r\n");
+        if (!behavior.sevenBitOnly) extensions.push("8BITMIME");
+        const lines = ["localhost", ...extensions];
+        out.write(lines.map((item, i) => "250" + (i === lines.length - 1 ? " " : "-") + item).join("\r\n") + "\r\n");
       } else if (verb === "STARTTLS") {
         reply("220 2.0.0 ready");
         socket.removeAllListeners("data");

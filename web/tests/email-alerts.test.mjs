@@ -58,6 +58,18 @@ test("email alerts use a trusted SMTP server, deliver each incident once, and ke
     assert.match(mailed[0].data, /^Subject: Critical: Backup failed \(Orders\)$/m);
     assert.match(mailed[0].data, /nightly_fail[\s\S]*\/dashboard/);
 
+    await rm(source.file);
+    await call(`/api/backup?database=${source.id}&id=unconfirmed_fail`, 500, {}, "run");
+    await writeFile(source.file, original);
+    smtp.behavior.dropAfterData = true;
+    await call(url, 200, {action: "evaluate"});
+    const unconfirmed = (await call(url, 200)).lastDelivery;
+    assert.equal(unconfirmed.delivered, false);
+    assert.equal(unconfirmed.unconfirmed, true);
+    delete smtp.behavior.dropAfterData;
+    await call(url, 200, {action: "evaluate"});
+    assert.equal(smtp.sessions.filter(session => session.data.includes("Backup ID: unconfirmed_fail")).length, 1);
+
     const audit = await call("/api/manage?view=audit&action=notifications", 200);
     const details = audit.items.map(item => `${item.action} ${item.outcome} ${item.detail}`);
     assert.ok(details.some(d => d.startsWith("notifications.save success") && d.includes("channel=email")));

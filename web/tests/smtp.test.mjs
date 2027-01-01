@@ -53,6 +53,28 @@ test("implicit TLS delivers on a TLS port", async t => {
   assert.deepEqual(await sendMail(settings(server.port, "tls"), mail, {...io, ca: certs.ca}), {delivered: true, code: 250, attempts: 1});
 });
 
+test("a 7-bit relay accepts Unicode content and long recipient lists", async t => {
+  const server = await smtpServer(t, {sevenBitOnly: true});
+  const domain = Array.from({length: 3}, () => "d".repeat(58)).join(".") + ".test";
+  const to = Array.from({length: 10}, (_, i) => "u".repeat(60) + i + "@" + domain);
+  const target = emailTarget({...settings(server.port), to});
+  const original = "Order Montréal 📦".repeat(10);
+  assert.equal((await sendMail(target, {...mail, text: original, subject: original}, {...io, ca: certs.ca})).delivered, true);
+  const [headers, body] = server.sessions[0].data.split("\n\n");
+  assert.equal(Buffer.from(body.replace(/\s/g, ""), "base64").toString(), original);
+  const encodedWords = headers.match(/=\?UTF-8\?B\?[^?]+\?=/g);
+  assert.ok(encodedWords.length > 1 && encodedWords.every(word => word.length <= 75));
+  assert.equal(encodedWords.map(word => Buffer.from(word.slice(10, -2), "base64").toString()).join(""), original);
+  assert.equal(server.sessions[0].lines.filter(line => line.startsWith("RCPT TO:")).length, 10);
+});
+
+test("losing the final reply after DATA is distinguishable from rejection", async t => {
+  const server = await smtpServer(t, {dropAfterData: true});
+  const result = await sendMail(settings(server.port), mail, {...io, ca: certs.ca});
+  assert.deepEqual(result, {delivered: false, code: 0, attempts: 1, unconfirmed: true});
+  assert.equal(server.sessions.length, 1);
+});
+
 test("a server without STARTTLS is refused before any credential is sent", async t => {
   const server = await smtpServer(t, {starttls: false});
   const result = await sendMail(settings(server.port), mail, {...io, ca: certs.ca});

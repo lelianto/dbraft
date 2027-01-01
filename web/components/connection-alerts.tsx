@@ -15,7 +15,7 @@ type Settings = {
   maxAgeSeconds?: number;
   quotaWarningPercent?: number;
   quotaCriticalPercent?: number;
-  lastDelivery?: {at: string; delivered: boolean; status: number; attempts: number};
+  lastDelivery?: {at: string; delivered: boolean; status: number; attempts: number; unconfirmed?: true};
 };
 
 const channelName = (channel: AlertChannel) => channel === "webhook" ? "Webhook" : channel === "email" ? "Email (SMTP)" : nativeChannels[channel].label;
@@ -98,8 +98,8 @@ export function ConnectionAlerts({database, scheduledAge}: {database: string; sc
       {` · Quota alerts ${settings.quotaWarningPercent ?? 80}% / ${settings.quotaCriticalPercent ?? 95}%`}
     </p>}
     {settings?.lastDelivery && <p className="text-sm text-raft-muted">
-      Last delivery {settings.lastDelivery.delivered ? "succeeded" : "failed"} <time dateTime={settings.lastDelivery.at}>{new Date(settings.lastDelivery.at).toLocaleString()}</time>
-      {settings.lastDelivery.delivered ? "" : settings.lastDelivery.status
+      Last delivery {settings.lastDelivery.unconfirmed ? "unconfirmed" : settings.lastDelivery.delivered ? "succeeded" : "failed"} <time dateTime={settings.lastDelivery.at}>{new Date(settings.lastDelivery.at).toLocaleString()}</time>
+      {settings.lastDelivery.delivered || settings.lastDelivery.unconfirmed ? "" : settings.lastDelivery.status
         ? ` (${settings.channel === "email" ? "SMTP" : "HTTP"} ${settings.lastDelivery.status})` : " (no response)"}
     </p>}
     {settings?.enabled ? <form key={saves} className="dashboard-form grid gap-3" onSubmit={save}>

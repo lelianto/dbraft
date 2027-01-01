@@ -10,7 +10,7 @@ export type EmailTarget = {
   username?: string; password?: string;
 };
 export type Mail = {subject: string; text: string; messageId: string};
-export type MailResult = {delivered: boolean; code: number; attempts: number};
+export type MailResult = {delivered: boolean; code: number; attempts: number; unconfirmed?: true};
 export type MailIO = {sleep: (ms: number) => Promise<unknown>; timeoutMs?: number; ca?: string};
 
 const address = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
@@ -52,26 +52,57 @@ export function emailTarget(input: Record<string, unknown>): EmailTarget {
   return {...target, username, password};
 }
 
-const oneLine = (value: string, limit: number) => value.replace(/[\r\n\t]+/g, " ").slice(0, limit);
-// Encodes a header value so any character is safe, as RFC 2047 allows.
-const headerText = (value: string) => /^[\x20-\x7e]*$/.test(value) ? value : `=?UTF-8?B?${Buffer.from(value).toString("base64")}?=`;
+const oneLine = (value: string, limit: number) => Array.from(value.replace(/[\r\n\t]+/g, " ")).slice(0, limit).join("");
+
+function headerText(value: string, displayName = false) {
+  if (/^[\x20-\x7e]*$/.test(value)) return displayName ? `"${value.replace(/\\/g, "\\\\")}"` : value;
+  const words: string[] = [];
+  let part = "";
+  for (const char of value) {
+    // Forty-five UTF-8 bytes yield at most 60 Base64 characters plus the encoded-word wrapper.
+    if (Buffer.byteLength(part + char) > 45) {
+      words.push(`=?UTF-8?B?${Buffer.from(part).toString("base64")}?=`);
+      part = "";
+    }
+    part += char;
+  }
+  words.push(`=?UTF-8?B?${Buffer.from(part).toString("base64")}?=`);
+  return words.join("\r\n ");
+}
+
+function recipientHeader(recipients: string[]) {
+  let lineLength = "To: ".length + recipients[0].length;
+  let value = "To: " + recipients[0];
+  for (const recipient of recipients.slice(1)) {
+    if (lineLength + 2 + recipient.length > 78) {
+      value += ",\r\n " + recipient;
+      lineLength = 1 + recipient.length;
+    } else {
+      value += ", " + recipient;
+      lineLength += 2 + recipient.length;
+    }
+  }
+  return value;
+}
 
 export function composeMessage(target: EmailTarget, mail: Mail, date = new Date()) {
   const sender = mailbox(target.from)!;
   const id = mail.messageId.replace(/[^A-Za-z0-9._-]/g, "").slice(0, 100) || "alert";
+  const lines = mail.text.split(/\r\n|\r|\n/);
+  const sevenBit = lines.every(line => line.length <= 997 && /^[\t\x20-\x7e]*$/.test(line));
+  const body = sevenBit ? lines.map(line => line.startsWith(".") ? "." + line : line)
+    : Buffer.from(lines.join("\r\n")).toString("base64").match(/.{1,76}/g) ?? [];
   const headers = [
-    `From: ${sender.name ? `${headerText(oneLine(sender.name, 100))} <${sender.addr}>` : sender.addr}`,
-    `To: ${target.to.join(", ")}`,
+    `From: ${sender.name ? `${headerText(oneLine(sender.name, 100), true)} <${sender.addr}>` : sender.addr}`,
+    recipientHeader(target.to),
     `Subject: ${headerText(oneLine(mail.subject, 200))}`,
     `Date: ${date.toUTCString()}`,
     `Message-ID: <${id}@dbraft.invalid>`,
     "MIME-Version: 1.0",
     "Content-Type: text/plain; charset=utf-8",
-    "Content-Transfer-Encoding: 8bit",
+    `Content-Transfer-Encoding: ${sevenBit ? "7bit" : "base64"}`,
     "Auto-Submitted: auto-generated",
   ];
-  // Normalize line endings, keep lines within the SMTP limit, and dot-stuff.
-  const body = mail.text.split(/\r\n|\r|\n/).map(line => line.slice(0, 900)).map(line => line.startsWith(".") ? "." + line : line);
   return [...headers, "", ...body].join("\r\n");
 }
 
@@ -266,6 +297,7 @@ export async function sendMail(input: EmailTarget, mail: Mail, io: MailIO): Prom
       if (error instanceof SMTPError) ({code, permanent} = error);
       else permanent = certificateError(error);
     }
+    if (state.sent && code < 400) return {delivered: false, code, attempts, unconfirmed: true};
     if (permanent || state.sent || attempts === maxAttempts) return {delivered: false, code, attempts};
     await io.sleep(500 * 2 ** (attempts - 1));
   }

@@ -30,7 +30,8 @@ function availableChannels(): AlertChannel[] {
   return hosts.size && !googleWorkspaces() ? ["webhook", ...native, "gotify", "ntfy", "email"] : native;
 }
 
-type Delivery = DeliveryResult & {at: string; kind: string};
+type NotificationResult = DeliveryResult & {unconfirmed?: true};
+type Delivery = NotificationResult & {at: string; kind: string};
 const deliveryKey = "notification-last-delivery";
 
 export function notificationSummary(connection: ManagedConnection) {
@@ -126,17 +127,16 @@ export function alertDestination(input: Record<string, unknown>): NonNullable<Ma
   };
 }
 
-export async function sendNotification(connection: ManagedConnection, event: AlertEvent, key: string) {
+export async function sendNotification(connection: ManagedConnection, event: AlertEvent, key: string, mode: "manual" | "automatic" = "manual") {
   if (!connection.alerts) throw new RequestError(409, "Save a notification destination before sending a notification.");
   const target = alertDestination(connection.alerts);
   const origin = dbraftEnv("DASHBOARD_ORIGIN", "DASHBOARD_ORIGIN");
   const message = {id: connection.id, name: target.channel ? sanitize(connection.name, 200) : connection.name,
     dashboard: origin && origin + "/dashboard", event};
-  let result: DeliveryResult;
+  let result: NotificationResult;
   if (target.channel === "email") {
-    // The idempotency key becomes the Message-ID, so a mail system can drop a repeat.
     const mail = await sendMail(target as EmailTarget, {...emailContent(message), messageId: key}, {sleep});
-    result = {delivered: mail.delivered, status: mail.code, attempts: mail.attempts};
+    result = {delivered: mail.delivered, status: mail.code, attempts: mail.attempts, ...(mail.unconfirmed && {unconfirmed: true})};
   } else {
     result = await deliver(alertRequest(target, message, key), {fetch, sleep});
   }
@@ -146,7 +146,12 @@ export async function sendNotification(connection: ManagedConnection, event: Ale
   } catch {
     // A delivered alert must not be repeated because its record could not be saved.
   }
+  if (result.unconfirmed) {
+    if (mode === "automatic") return "unconfirmed";
+    throw new RequestError(502, "The SMTP server may have accepted the message, but did not confirm delivery.");
+  }
   if (!result.delivered) throw new RequestError(502, deliveryError(target.channel ?? "webhook", result.status));
+  return "delivered";
 }
 
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -202,7 +207,7 @@ async function report(connection: ManagedConnection, event: AlertEvent) {
   const {destinations, ...incident} = event;
   const key = "notification-" + digest([destination(connection), incident]);
   if (writeIncident(connection, key, "has")) return;
-  await sendNotification(connection, event, key);
+  await sendNotification(connection, event, key, "automatic");
   writeIncident(connection, key, "put");
 }
 
@@ -225,16 +230,16 @@ export async function evaluateQuotaNotification(
   if (usedPercent >= criticalPercent) {
     if (previousState !== "critical") {
       const key = "quota-critical-" + digest([destination(connection), criticalPercent, previousState ?? "ok"]);
-      await sendNotification(connection, {
+      const outcome = await sendNotification(connection, {
         kind: "quota-critical",
         usedPercent,
         thresholdPercent: criticalPercent,
         used,
         total,
         free,
-      }, key);
+      }, key, "automatic");
       writeSetting(connection, stateKey, "critical");
-      return {status: "critical", usedPercent, notified: "quota-critical"};
+      return {status: "critical", usedPercent, notified: outcome === "delivered" ? "quota-critical" : null};
     }
     return {status: "critical", usedPercent, notified: null};
   }
@@ -242,16 +247,16 @@ export async function evaluateQuotaNotification(
   if (usedPercent >= warningPercent) {
     if (previousState !== "warning" && previousState !== "critical") {
       const key = "quota-warning-" + digest([destination(connection), warningPercent, previousState ?? "ok"]);
-      await sendNotification(connection, {
+      const outcome = await sendNotification(connection, {
         kind: "quota-warning",
         usedPercent,
         thresholdPercent: warningPercent,
         used,
         total,
         free,
-      }, key);
+      }, key, "automatic");
       writeSetting(connection, stateKey, "warning");
-      return {status: "warning", usedPercent, notified: "quota-warning"};
+      return {status: "warning", usedPercent, notified: outcome === "delivered" ? "quota-warning" : null};
     }
     if (previousState === "critical") {
       writeSetting(connection, stateKey, "warning");
@@ -261,7 +266,7 @@ export async function evaluateQuotaNotification(
 
   if (previousState === "warning" || previousState === "critical") {
     const key = "quota-recovered-" + digest([destination(connection), previousState, usedPercent]);
-    await sendNotification(connection, {
+    const outcome = await sendNotification(connection, {
       kind: "quota-recovered",
       usedPercent,
       warningPercent,
@@ -269,9 +274,9 @@ export async function evaluateQuotaNotification(
       used,
       total,
       free,
-    }, key);
+    }, key, "automatic");
     writeSetting(connection, stateKey, null);
-    return {status: "ok", usedPercent, notified: "quota-recovered"};
+    return {status: "ok", usedPercent, notified: outcome === "delivered" ? "quota-recovered" : null};
   }
 
   return {status: "ok", usedPercent, notified: null};
