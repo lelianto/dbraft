@@ -423,6 +423,8 @@ type backupAlert struct {
 	ID    string    `json:"id"`
 	Kind  string    `json:"kind"`
 	Since time.Time `json:"since"`
+	// Destinations names the storage destinations that failed, when known.
+	Destinations []string `json:"destinations,omitempty"`
 }
 
 func backupAlerts(records []Record, now time.Time) []backupAlert {
@@ -434,9 +436,15 @@ func backupAlerts(records []Record, now time.Time) []backupAlert {
 		}
 		switch {
 		case record.Status == "failed" && record.Finished.After(now.Add(-24*time.Hour)):
-			items = append(items, backupAlert{record.ID, "failed", record.Finished})
+			alert := backupAlert{ID: record.ID, Kind: "failed", Since: record.Finished}
+			for _, destination := range record.Destinations {
+				if destination.Status != "verified" {
+					alert.Destinations = append(alert.Destinations, destination.Destination)
+				}
+			}
+			items = append(items, alert)
 		case record.Status == "running" && !deadline.After(now):
-			items = append(items, backupAlert{record.ID, "stalled", record.Started})
+			items = append(items, backupAlert{ID: record.ID, Kind: "stalled", Since: record.Started})
 		}
 	}
 	slices.SortFunc(items, func(a, b backupAlert) int {
@@ -474,11 +482,11 @@ func restoreDrillAlerts(runs []RestoreDrillRun) []backupAlert {
 	id := "drill-" + run.Slot.Format(slotLayout)
 	switch run.Status {
 	case "failed", "missed":
-		return []backupAlert{{id, "restore-drill-" + run.Status, run.Finished}}
+		return []backupAlert{{ID: id, Kind: "restore-drill-" + run.Status, Since: run.Finished}}
 	case "succeeded":
 		items := make([]backupAlert, 0, len(run.Exceeded))
 		for _, objective := range run.Exceeded {
-			items = append(items, backupAlert{id + "-" + objective, "restore-drill-" + objective + "-exceeded", run.Finished})
+			items = append(items, backupAlert{ID: id + "-" + objective, Kind: "restore-drill-" + objective + "-exceeded", Since: run.Finished})
 		}
 		return items
 	}

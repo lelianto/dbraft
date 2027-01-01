@@ -233,7 +233,7 @@ func runRemote(mode string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	progress("Exporting and encrypting %s.\n", mode)
-	result, err := remote.Run(ctx, src, config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), *name)
+	result, _, err := runRemoteBackup(ctx, src, *name, nil)
 	if err != nil {
 		return err
 	}
@@ -313,6 +313,14 @@ func serve() error {
 	}
 	defer lock.Close()
 	catalog := remote.Catalog{Destination: config.Env("REMOTE")}
+	replicas, err := replicaDestinations()
+	if err != nil {
+		return err
+	}
+	replicaChecks := make([]func(context.Context, string) (bool, error), 0, len(replicas))
+	for _, replica := range replicas {
+		replicaChecks = append(replicaChecks, remote.Catalog{Destination: replica}.Reconcile)
+	}
 	drill, err := configureRestoreDrill(source, catalog)
 	if err != nil {
 		return err
@@ -335,7 +343,8 @@ func serve() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	w, err := worker.NewWithContext(ctx, config.Env("WORKER_TOKEN"), stateDir, func(ctx context.Context, id string, beforeUpload func() error) error {
-		_, e := remote.RunWithUploadCheck(ctx, databaseSource(config.Env("SOURCE")), config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), id+".age", beforeUpload)
+		_, results, e := runRemoteBackup(ctx, databaseSource(config.Env("SOURCE")), id+".age", beforeUpload)
+		worker.ReportDestinations(ctx, results)
 		return e
 	})
 	if err != nil {
@@ -373,7 +382,7 @@ func serve() error {
 		return err
 	}
 	defer listener.Close()
-	done, err := w.StartRecovery(ctx, catalog.Reconcile)
+	done, err := w.StartRecovery(ctx, reconcileDestinations(catalog.Reconcile, replicaChecks))
 	if err != nil {
 		stop()
 		return err

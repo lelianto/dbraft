@@ -77,7 +77,7 @@ func Run(ctx context.Context, src backup.Source, recipient, destination, name st
 
 // RunWithUploadCheck records the upload boundary before the first remote side effect.
 func RunWithUploadCheck(ctx context.Context, src backup.Source, recipient, destination, name string, beforeUpload func() error) (backup.Result, error) {
-	mode, err := compression.FromEnv()
+	mode, err := compressionMode()
 	if err != nil {
 		return backup.Result{}, err
 	}
@@ -85,51 +85,75 @@ func RunWithUploadCheck(ctx context.Context, src backup.Source, recipient, desti
 	if beforeUpload != nil {
 		check = func(backup.Result) error { return beforeUpload() }
 	}
-	return runEncrypted(ctx, src, recipient, destination, name, mode.Mode != compression.ModeDefault, check)
+	result, _, err := runEncrypted(ctx, src, recipient, destination, nil, name, mode, check)
+	return result, err
 }
 
 // RunWithResultCheck records the staged ciphertext digest before uploading a
 // source whose compression format is defined independently of database settings.
 func RunWithResultCheck(ctx context.Context, src backup.Source, recipient, destination, name string, check func(backup.Result) error) (backup.Result, error) {
-	return runEncrypted(ctx, src, recipient, destination, name, true, check)
+	result, _, err := runEncrypted(ctx, src, recipient, destination, nil, name, true, check)
+	return result, err
 }
 
-func runEncrypted(ctx context.Context, src backup.Source, recipient, destination, name string, recordCompression bool, beforeUpload func(backup.Result) error) (backup.Result, error) {
+// compressionMode reports whether manifests should record the compression used.
+func compressionMode() (bool, error) {
+	mode, err := compression.FromEnv()
+	if err != nil {
+		return false, err
+	}
+	return mode.Mode != compression.ModeDefault, nil
+}
+
+// runEncrypted returns one result per destination, primary first, whenever it
+// gets far enough to know the destinations.
+func runEncrypted(ctx context.Context, src backup.Source, recipient, destination string, replicas []string, name string, recordCompression bool, beforeUpload func(backup.Result) error) (backup.Result, []DestinationResult, error) {
+	results := []DestinationResult{{Destination: destination, Role: "primary", Status: "failed"}}
+	for _, replica := range replicas {
+		results = append(results, DestinationResult{Destination: replica, Role: "replica", Status: "skipped"})
+	}
+	fail := func(err error) (backup.Result, []DestinationResult, error) {
+		if results[0].Error == "" {
+			results[0].Error = err.Error()
+		}
+		return backup.Result{}, results, err
+	}
 	if !recipientPattern.MatchString(recipient) {
-		return backup.Result{}, errors.New("native age public recipient required")
+		return fail(errors.New("native age public recipient required"))
 	}
 	backend, err := storage.NewRcloneBackend(destination)
 	if err != nil || !namePattern.MatchString(name) {
-		return backup.Result{}, errors.New("invalid remote or backup name")
+		return fail(errors.New("invalid remote or backup name"))
 	}
 	target, err := backend.ObjectPath(name)
 	if err != nil {
-		return backup.Result{}, err
+		return fail(err)
 	}
 	keys, err := loadManifestKeys()
 	if err != nil {
-		return backup.Result{}, err
+		return fail(err)
 	}
 	dir, err := os.MkdirTemp("", "dbraft-encrypted-*")
 	if err != nil {
-		return backup.Result{}, err
+		return fail(err)
 	}
 	defer os.RemoveAll(dir)
 	local := filepath.Join(dir, name)
 	workflow.Stage("export")
 	result, err := backup.Run(ctx, encryptedSource{src, recipient}, local)
 	if err != nil {
-		return backup.Result{}, err
+		return fail(err)
 	}
 	if beforeUpload != nil {
 		if err := beforeUpload(result); err != nil {
-			return backup.Result{}, err
+			return fail(err)
 		}
 	}
 	workflow.Stage("upload")
+	results[0].Attempts = 1
 	spec := storage.ObjectSpec{Key: name, Bytes: result.Bytes, SHA256: result.SHA256, Encrypted: true, Encryption: "age"}
 	if err = backend.PutEncryptedFile(ctx, spec, local); err != nil {
-		return backup.Result{}, fmt.Errorf("encrypted upload failed: %w", err)
+		return fail(fmt.Errorf("encrypted upload failed: %w", err))
 	}
 	result.Path = target
 	m := Manifest{Path: target, Bytes: result.Bytes, SHA256: result.SHA256}
@@ -140,20 +164,27 @@ func runEncrypted(ctx context.Context, src backup.Source, recipient, destination
 	keys.prepare(&m)
 	workflow.Stage("verify")
 	if err := verifyBytes(ctx, m); err != nil {
-		return backup.Result{}, err
+		return fail(err)
 	}
 	m.VerifiedAt = time.Now().UTC()
 	if err := keys.sign(&m); err != nil {
-		return backup.Result{}, err
+		return fail(err)
 	}
 	data, err := json.Marshal(m)
 	if err != nil {
-		return backup.Result{}, err
+		return fail(err)
 	}
 	if err = backend.PutManifest(ctx, name+".json", data); err != nil {
-		return backup.Result{}, fmt.Errorf("manifest upload failed: %w", err)
+		return fail(fmt.Errorf("manifest upload failed: %w", err))
 	}
-	return result, nil
+	results[0].Status = "verified"
+	if len(replicas) > 0 {
+		workflow.Stage("replicate")
+		if err := replicate(ctx, keys, local, spec, m, replicas, results); err != nil {
+			return result, results, err
+		}
+	}
+	return result, results, nil
 }
 
 func archiveLocation(path string) (*storage.RcloneBackend, string, error) {

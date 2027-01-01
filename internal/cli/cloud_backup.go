@@ -98,7 +98,7 @@ func runBackup(args []string) error {
 	}
 	name := *source + "-" + time.Now().UTC().Format("20060102T150405Z") + "-" + hex.EncodeToString(random[:]) + ".age"
 	progress("Exporting and encrypting %s for remote backup.\n", *source)
-	result, err := remote.Run(ctx, src, config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), name)
+	result, destinations, err := runRemoteBackup(ctx, src, name, nil)
 	if err != nil {
 		if ctx.Err() != nil {
 			return fmt.Errorf("backup interrupted (%w): %w", ctx.Err(), err)
@@ -107,9 +107,10 @@ func runBackup(args []string) error {
 	}
 	err = json.NewEncoder(os.Stdout).Encode(struct {
 		backup.Result
-		Manifest string
-		ID       string
-	}{Result: result, Manifest: result.Path + ".json", ID: strings.TrimSuffix(name, ".age")})
+		Manifest     string
+		ID           string
+		Destinations []remote.DestinationResult `json:",omitempty"`
+	}{Result: result, Manifest: result.Path + ".json", ID: strings.TrimSuffix(name, ".age"), Destinations: destinations})
 	if err == nil {
 		progress("Backup verified. Output: %q\n", result.Path)
 	}
@@ -138,6 +139,9 @@ func runCheckConfig(args []string) error {
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
 	if err := remote.CheckConfig(ctx, config.Env("AGE_RECIPIENT"), config.Env("REMOTE")); err != nil {
+		return err
+	}
+	if err := checkReplicaConfig(ctx); err != nil {
 		return err
 	}
 	_, err := fmt.Fprintln(os.Stdout, "Encrypted backup configuration checks passed.")

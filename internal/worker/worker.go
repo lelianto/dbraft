@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/lelianto/dbraft/internal/audit"
+	"github.com/lelianto/dbraft/internal/remote"
 )
 
 type Record struct {
@@ -29,7 +31,21 @@ type Record struct {
 	UploadState string     `json:",omitempty"`
 	Deadline    *time.Time `json:",omitempty"`
 	Trigger     string     `json:",omitempty"`
+	// Destinations holds one result per storage destination when the runner reports them.
+	Destinations []remote.DestinationResult `json:",omitempty"`
 }
+
+type destinationSink struct{ results []remote.DestinationResult }
+type destinationSinkKey struct{}
+
+// ReportDestinations records per-destination results for the execution that
+// owns ctx. It does nothing outside a worker execution.
+func ReportDestinations(ctx context.Context, results []remote.DestinationResult) {
+	if sink, ok := ctx.Value(destinationSinkKey{}).(*destinationSink); ok {
+		sink.results = slices.Clone(results)
+	}
+}
+
 type backupRunner func(context.Context, string, func() error) error
 
 type Worker struct {
@@ -220,7 +236,12 @@ func (w *Worker) finish(ctx context.Context, rec Record, path string, run backup
 		rec.UploadState = uploadStarted
 		return saveRecord(w.dir, path, rec, false)
 	}
-	if err := run(ctx, rec.ID, beforeUpload); err != nil {
+	sink := &destinationSink{}
+	err := run(context.WithValue(ctx, destinationSinkKey{}, sink), rec.ID, beforeUpload)
+	if sink.results != nil {
+		rec.Destinations = sink.results
+	}
+	if err != nil {
 		if w.context.Err() != nil && recoverableExecution(rec) {
 			return rec, w.context.Err()
 		}
