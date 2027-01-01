@@ -93,6 +93,7 @@ Retention never deletes on its own. A deletion needs a fresh dry run on the work
 Selections cannot be forged: a wrong confirmation, unknown fields, invalid or duplicate IDs, more than 100 IDs, a weaker policy in the query, and IDs outside the fresh dry run are all rejected (`go test ./internal/worker -run TestRetentionSelectionCannotBeForged`).
 
 The dashboard leases cover one dashboard process. A restore run with the CLI on another host is not visible to retention, so pause retention while restoring by hand.
+
 ## Restore correctness (RS-01 to RS-15)
 
 Every failure case must exit with an error, publish no output file, and leave the target database unchanged. Archive-level tests use a local `rclone` destination with real `age` encryption. PostgreSQL cases run in CI through `tests/restore-drill.sh` and `tests/live/minio.sh`. Archive-level evidence from 2027-01-01.
@@ -114,6 +115,7 @@ Every failure case must exit with an error, publish no output file, and leave th
 | RS-13 | Resource bounds | A bounded restore refuses ciphertext above the limit before decrypting and accepts an archive at the limit. | `go test ./internal/remote -run TestRS13` |
 | RS-14 | Key rotation | Partly covered. Backups signed before and after a manifest key rotation verify and restore. Rotating the `age` identity is not tested: older archives need the older identity. | `go test ./internal/remote -run TestPipelineKeyringRotation` |
 | RS-15 | Concurrent restores | Four restores of one backup to separate files all succeed. Two restores to the same file produce one success and no overwrite. Two database restores into one target produce exactly one success. | `go test ./internal/remote -run TestRS15`, `tests/restore-drill.sh` (`restore_direct_race`) |
+
 ## Backup correctness (BK-01 to BK-16)
 
 The shared fixtures are `tests/live/<engine>-fixture.sql` (or `.js` for MongoDB), and the matching `-verify` file prints a snapshot that must be equal on the source and the restored copy. The failure cases BK-14 to BK-16 must exit with an error and leave no remote object or temporary file behind. Evidence from 2027-01-01.
