@@ -11,6 +11,7 @@ import {exportAuditCSV, queryAuditEventsAsync, recordAudit, type AuditOutcome} f
 import {workspaceHealthSummary} from "../../../lib/health-summary";
 import {legacyStorageUsage, storageUsage} from "../../../lib/storage-usage";
 import {currentWorkspace} from "../../../lib/workspace-context";
+import {BackupInUseError, claimForDeletion} from "../../../lib/backup-leases";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -168,9 +169,22 @@ async function postWorkspace(req: NextRequest) {
         throw new RequestError(400, "Select the backup IDs and type DELETE to confirm.");
       }
       const saved = policy(db);
-      const response = await workerManagement(db, "retention/delete?" + policyQuery(saved), "POST",
-        {ids: body.ids, confirm: body.confirm, ...(saved.gfs && {gfs: true})});
-      const result = await response.json();
+      let release: () => void;
+      try {
+        release = claimForDeletion(db.id, body.ids as string[]);
+      } catch (error) {
+        if (!(error instanceof BackupInUseError)) throw error;
+        recordAudit("retention.delete", db.id, "refused backup in use", "denied");
+        throw new RequestError(409, error.message);
+      }
+      let response: Response, result: Record<string, unknown>;
+      try {
+        response = await workerManagement(db, "retention/delete?" + policyQuery(saved), "POST",
+          {ids: body.ids, confirm: body.confirm, ...(saved.gfs && {gfs: true})});
+        result = await response.json();
+      } finally {
+        release();
+      }
       if (response.ok) recordAudit("retention.delete", db.id, `count=${body.ids.length}`);
       else recordAudit("retention.delete", db.id, Array.isArray(result.deleted)
         ? `count=${result.deleted.length} of ${body.ids.length} unresolved=${result.unresolved}` : "refused", "error");

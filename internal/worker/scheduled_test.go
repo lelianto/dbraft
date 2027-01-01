@@ -62,7 +62,8 @@ func TestScheduledExecutionRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	done, err := restarted.StartRecovery(context.Background(), func(_ context.Context, execution string) (bool, error) {
+	done, err := restarted.StartRecovery(context.Background(), func(_ context.Context, record Record) (bool, error) {
+		execution := record.ID
 		return execution == id, nil
 	})
 	if err != nil {

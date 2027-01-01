@@ -222,6 +222,9 @@ func runRemote(mode string) error {
 	if *name == "" || fs.NArg() != 0 {
 		return fmt.Errorf("use -name with a unique .age filename; run dbraft %s -h", mode)
 	}
+	if err := checkBackupTools(strings.TrimPrefix(mode, "remote-")); err != nil {
+		return err
+	}
 	src, err := databaseSourceWithDump(mode, *dumpOptions)
 	if err != nil {
 		return err
@@ -233,7 +236,7 @@ func runRemote(mode string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	progress("Exporting and encrypting %s.\n", mode)
-	result, err := remote.Run(ctx, src, config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), *name)
+	result, _, err := runRemoteBackup(ctx, src, *name, nil)
 	if err != nil {
 		return err
 	}
@@ -302,6 +305,10 @@ func serve() error {
 	if !validSource(source) {
 		return fmt.Errorf("DBRAFT_SOURCE must be postgres, supabase, mongo, sqlite, mysql, or mariadb")
 	}
+	// A worker that cannot back up must not start and report itself healthy.
+	if err := checkBackupTools(source); err != nil {
+		return err
+	}
 	schedule, err := workerSchedule()
 	if err != nil {
 		return err
@@ -313,6 +320,10 @@ func serve() error {
 	}
 	defer lock.Close()
 	catalog := remote.Catalog{Destination: config.Env("REMOTE")}
+	replicas, err := replicaDestinations()
+	if err != nil {
+		return err
+	}
 	drill, err := configureRestoreDrill(source, catalog)
 	if err != nil {
 		return err
@@ -335,7 +346,8 @@ func serve() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	w, err := worker.NewWithContext(ctx, config.Env("WORKER_TOKEN"), stateDir, func(ctx context.Context, id string, beforeUpload func() error) error {
-		_, e := remote.RunWithUploadCheck(ctx, databaseSource(config.Env("SOURCE")), config.Env("AGE_RECIPIENT"), config.Env("REMOTE"), id+".age", beforeUpload)
+		_, results, e := runRemoteBackup(ctx, databaseSource(config.Env("SOURCE")), id+".age", beforeUpload)
+		worker.ReportDestinations(ctx, results)
 		return e
 	})
 	if err != nil {
@@ -373,7 +385,10 @@ func serve() error {
 		return err
 	}
 	defer listener.Close()
-	done, err := w.StartRecovery(ctx, catalog.Reconcile)
+	verify := func(ctx context.Context, destination, id string) (string, error) {
+		return (remote.Catalog{Destination: destination}).Reconcile(ctx, id)
+	}
+	done, err := w.StartRecovery(ctx, reconcileDestinations(append([]string{catalog.Destination}, replicas...), verify))
 	if err != nil {
 		stop()
 		return err

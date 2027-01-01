@@ -46,7 +46,7 @@ Set `DBRAFT_MANAGEMENT_STATE_DIR` to a private persistent directory. Create a de
 | Connect Google Drive | Set `DBRAFT_GOOGLE_CLIENT_ID` and `DBRAFT_GOOGLE_CLIENT_SECRET` through the secret manager. Register `<dashboard HTTPS origin>/api/connections/google/callback` on a Google OAuth web client. The dashboard connects with the `drive.file` scope. [OAuth web-server flow](https://developers.google.com/identity/protocols/oauth2/web-server) |
 | S3 or S3-compatible storage | Supply bucket credentials in the dashboard. For a custom S3 endpoint, add its exact HTTPS authority to `DBRAFT_S3_ENDPOINT_HOSTS`. Use a pre-created bucket with access limited to the backup prefix. |
 | SendMQ scheduled backups | Set `DBRAFT_MANAGED_TRIGGER_ORIGIN` to the dedicated public HTTPS origin and use the [delivery-only proxy](../deploy/managed-trigger.caddy). Keep the dashboard sign-in, database, and management routes private. |
-| Backup alerts | Set `DBRAFT_ALERT_HOSTS` to a comma-separated list of permitted HTTPS hostnames. See the [supported channels and required hosts](management.md#alert-channels). Use independent monitoring to detect a dashboard host outage. |
+| Backup alerts | Set `DBRAFT_ALERT_HOSTS` to a comma-separated list of permitted HTTPS and SMTP hostnames. See the [supported channels and required hosts](management.md#alert-channels). Use independent monitoring to detect a dashboard host outage. |
 | PostgreSQL trust store | Optionally set `DBRAFT_POSTGRES_CA_FILE` to the host CA bundle. Supply a provider-specific PEM CA in the connection form where required. |
 
 ## Work from the dashboard

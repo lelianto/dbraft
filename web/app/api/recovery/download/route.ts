@@ -10,6 +10,7 @@ import {consumeDownloadLink} from "../../../../lib/download-links";
 import {workspaceRoute} from "../../../../lib/google-workspace-auth";
 import {backupEnv} from "../../../../lib/managed-worker";
 import {failure, workerManagement} from "../../../../lib/management-http";
+import {BackupInUseError, holdBackup} from "../../../../lib/backup-leases";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,9 +28,12 @@ async function getWorkspace(req: NextRequest) {
   }
 
   let consumed;
+  let release: (() => void) | undefined;
   try {
-    consumed = consumeDownloadLink(token, db.id);
+    consumed = consumeDownloadLink(token, db.id, backupId => {release = holdBackup(db.id, backupId);});
   } catch (error) {
+    release?.();
+    if (error instanceof BackupInUseError) return failure(new RequestError(409, error.message), "Download link unavailable");
     recordAudit("recovery.link.denied", db.id, error instanceof RequestError ? error.message : "Invalid link");
     return failure(error, "Download link unavailable");
   }
@@ -71,11 +75,14 @@ async function getWorkspace(req: NextRequest) {
         stdio: ["ignore", "pipe", "ignore"],
       });
 
-      const cleanup = () => {
+      const releaseStream = release;
+      child.once("close", () => {
+        releaseStream?.();
         if (tempDir) void rm(tempDir, {recursive: true, force: true}).catch(() => {});
-      };
-      child.once("close", cleanup);
-      child.once("error", cleanup);
+      });
+      // An abort can emit error before the process exits. Keep the lease until close.
+      child.on("error", () => {});
+      release = undefined;
 
       recordAudit("recovery.link.download", db.id, `id=${consumed.backupId} artifact=encrypted-archive count=${consumed.downloads}/${consumed.maxDownloads}`);
       const webStream = Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>;
@@ -97,6 +104,8 @@ async function getWorkspace(req: NextRequest) {
     }
   } catch (error) {
     return failure(error, "Encrypted backup download unavailable");
+  } finally {
+    release?.();
   }
 }
 

@@ -80,9 +80,9 @@ export async function startDashboard(t, env = {}) {
     await execFile("sqlite3", [file, "CREATE TABLE t(id INTEGER PRIMARY KEY); INSERT INTO t VALUES (1);"]);
     const {connection} = await call("/api/connections", 201, {action: "create", provider: "sqlite", name, connectionURL: "sqlite://" + file});
     const storage = "/api/connections/storage?database=" + connection.id;
-    const {recipient} = await call(storage, 200, {action: "generate-identity"});
+    const {recipient, identity} = await call(storage, 200, {action: "generate-identity"});
     const saved = await call(storage, 200, {remote: "localtest", folder: name, recipient});
-    return {id: connection.id, file, archives: join(remote, saved.connection.storage.destination.replace("localtest:", ""))};
+    return {id: connection.id, file, identity, archives: join(remote, saved.connection.storage.destination.replace("localtest:", ""))};
   }
 
   // Copies a real archive to a new ID with an earlier, validly signed manifest.

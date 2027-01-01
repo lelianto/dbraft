@@ -73,6 +73,72 @@ Synthetic data on disposable databases that were deleted after the tests. Storag
 | 2026-12-21 | Worker endpoints `GET/POST /manage/integrity*`, persistence across restarts, `integrity-*` alerts, limit validation, and rejection while the worker is busy | Passed | `go test ./internal/worker -run TestIntegrityScanEndpointAndPersistence -count=1` |
 | 2026-12-21 | Dashboard API `view=integrity` and `action=integrity-scan` including auth, origin, and limit validation | Passed | `node --test web/tests/management.test.mjs` |
 
+## Retention safety (RT-01 to RT-10)
+
+Retention never deletes on its own. A deletion needs a fresh dry run on the worker, the exact IDs from that dry run, and the word `DELETE`. Tests use fixed timestamps and in-memory or local `rclone` storage. Evidence from 2027-01-01.
+
+| ID | Scenario | Expected behavior | Test |
+| --- | --- | --- | --- |
+| RT-01 | Minimum keep | The newest `minKeep` verified backups are kept for `minimum`, whatever their age. `minKeep` below 2 is rejected. | `go test ./internal/retention -run TestRT01` |
+| RT-02 | Maximum age eligibility | Only backups strictly older than the maximum age can be candidates. A backup exactly at the limit is `recent`. | `go test ./internal/retention -run TestRT02` |
+| RT-03 | Dry run does not delete | Repeated previews, and a preview sent with a deletion body, call no delete. | `go test ./internal/worker -run TestRT03` |
+| RT-04 | Unverified backup protection | Unverified backups are never candidates and do not count toward the minimum. Selecting one returns `409`. | `go test ./internal/retention -run TestRT04`, `go test ./internal/worker -run TestRT04` |
+| RT-05 | Backup in use | The worker refuses deletion with `503` while a backup, restore drill or integrity scan holds its lock. The dashboard refuses with `409` while it restores or downloads a selected backup, including an encrypted recovery link, and refuses a restore or download of a backup that retention is deleting. | `go test ./internal/worker -run TestRT05`, `node --test web/tests/backup-leases.test.mjs`, `node --test web/tests/retention-downloads.test.mjs` |
+| RT-06 | Failure during deletion | Deletion stops at the first failure and reports the exact `deleted` list and the `unresolved` ID. The next dry run shows what is left. | `go test ./internal/worker -run TestRT06` |
+| RT-07 | Incremental chain dependency | Any backup that remains, including a candidate or an unverified copy, keeps every ancestor (`dependency`), so a chain is deleted from its newest end. A missing parent, a loop, or a parent that is not older fails closed with no plan. Current archives are all full backups, so the worker does not yet set parents. | `go test ./internal/retention -run TestRT07` |
+| RT-08 | Last recoverable backup | Old copies within the minimum, the last restore-tested backup, and inventories with fewer than two verified copies produce no candidates. | `go test ./internal/retention -run TestRT08` |
+| RT-09 | Object Lock cannot be bypassed | A provider refusal is not retried and stops the run. A refused archive stays verifiable. If only the manifest is refused, the backup is reported as unverified instead of recoverable. No bypass header is sent. Live S3 Object Lock is tracked in #29. | `go test ./internal/worker -run TestRT09`, `go test ./internal/remote -run TestRT09` |
+| RT-10 | Cross-workspace deletion | A workspace cannot preview, change the policy for, or delete backups of another workspace's connection (`404`). | `node --test web/tests/workspaces.test.mjs` |
+
+Selections cannot be forged: a wrong confirmation, unknown fields, invalid or duplicate IDs, more than 100 IDs, a weaker policy in the query, and IDs outside the fresh dry run are all rejected (`go test ./internal/worker -run TestRetentionSelectionCannotBeForged`).
+
+The dashboard leases cover one dashboard process. A restore run with the CLI on another host is not visible to retention, so pause retention while restoring by hand.
+
+## Restore correctness (RS-01 to RS-15)
+
+Every failure case must exit with an error, publish no output file, and leave the target database unchanged. Archive-level tests use a local `rclone` destination with real `age` encryption. PostgreSQL cases run in CI through `tests/restore-drill.sh` and `tests/live/minio.sh`. Archive-level evidence from 2027-01-01.
+
+| ID | Scenario | Expected behavior | Test |
+| --- | --- | --- | --- |
+| RS-01 | Empty target | `dbraft restore` by ID and by manifest fills an empty database, and the rows match. | `tests/restore-drill.sh` (`restore_direct_by_id`, `restore_direct_by_manifest`), `tests/live/minio.sh` |
+| RS-02 | Populated target | A target with a table or user-defined default privileges is refused and keeps its data. | `tests/restore-drill.sh` (`restore_direct_occupied`, `restore_direct_default_acl`), `tests/live/minio.sh` |
+| RS-03 | Wrong key | The wrong `age` identity fails with `ErrDecryption`. A manifest signed with another manifest key fails before download. | `go test ./internal/remote -run TestRS03` |
+| RS-04 | Corrupted archive | A flipped byte, truncation, an extra byte, or an empty object fails verification and every restore path. | `go test ./internal/remote -run TestRS04` |
+| RS-05 | Modified manifest | A change to the size, digest, path, time, key ID, compression record, or signature, or a missing signature, is refused. Unknown fields in a local manifest are refused. | `go test ./internal/remote -run TestRS05`, `tests/live/minio.sh` |
+| RS-06 | Older format | Default archives still write the version 1 manifest shape, which restores. Version 1 and keyring version 2 manifests both restore after rotation. | `go test ./internal/remote -run 'TestRS06\|TestPipelineKeyringRotation'` |
+| RS-07 | Different database | A backup of `backup_source` restores into `restore_target` and other named databases. The dashboard refuses a restore into the source address. | `tests/restore-drill.sh` |
+| RS-08 | Without the dashboard | Restores use the CLI only. | `tests/restore-drill.sh` |
+| RS-09 | Without a DBRaft server | `restore-archive` and `restore` run with no worker process. A manual run on 2026-12-31 also restored a copy with `age` and `pg_restore` while the worker and MinIO were stopped. | `tests/restore-drill.sh`, manual evidence above |
+| RS-10 | After source host loss | Partly covered. Recovery needs only the identity, the manifest key, and the archive with its manifest. The offline Recovery Kit is built and checked from a real MinIO backup. A full rebuild on a new host is a manual step in [recovery.md](recovery.md). | `tests/live/minio.sh` |
+| RS-11 | Interrupted restore | Cancelling during the download returns `context.Canceled` promptly and leaves no file. A PostgreSQL restore that fails partway is rolled back and the target stays empty. | `go test ./internal/remote -run TestRS11`, `tests/restore-drill.sh` (`restore_direct_rollback`) |
+| RS-12 | Incompatible version | Manifest versions other than 1 and 2 are refused, even with a valid signature. | `go test ./internal/remote -run TestRS12` |
+| RS-13 | Resource bounds | A bounded restore refuses ciphertext above the limit before decrypting and accepts an archive at the limit. | `go test ./internal/remote -run TestRS13` |
+| RS-14 | Key rotation | Partly covered. Backups signed before and after a manifest key rotation verify and restore. Rotating the `age` identity is not tested: older archives need the older identity. | `go test ./internal/remote -run TestPipelineKeyringRotation` |
+| RS-15 | Concurrent restores | Four restores of one backup to separate files all succeed. Two restores to the same file produce one success and no overwrite. Two database restores into one target produce exactly one success. | `go test ./internal/remote -run TestRS15`, `tests/restore-drill.sh` (`restore_direct_race`) |
+
+## Backup correctness (BK-01 to BK-16)
+
+The shared fixtures are `tests/live/<engine>-fixture.sql` (or `.js` for MongoDB), and the matching `-verify` file prints a snapshot that must be equal on the source and the restored copy. The failure cases BK-14 to BK-16 must exit with an error and leave no remote object or temporary file behind. Evidence from 2027-01-01.
+
+| ID | Scenario | Engines and result | Test |
+| --- | --- | --- | --- |
+| BK-01 | Empty database | SQLite with no tables and with an empty table backs up, restores, and passes `integrity_check`. | `go test ./tests -run TestBK01` |
+| BK-02 | Populated data | PostgreSQL, SQLite, MySQL, MariaDB and MongoDB snapshots match after restore. | `tests/live/minio.sh`, `tests/live/sqlite.sh`, `tests/restore-drill.sh`, live provider scripts |
+| BK-03 | Concurrent writes | SQLite: a transactional writer runs during the backup and the restored ledger invariant holds. Not yet covered for other engines. | `tests/live/sqlite.sh` |
+| BK-04 | Large database memory bounds | Not covered. Exports stream to a staged file, but no test measures memory on a large database. | None |
+| BK-05 | Unicode | Partly covered: accented text in the PostgreSQL, SQLite and MySQL fixtures. Emoji are not in the fixtures yet. | Live fixtures |
+| BK-06 | Binary data | `bytea` and `BLOB` values match by digest. | Live fixtures |
+| BK-07 | Foreign keys | PostgreSQL: foreign keys restore, and a selective archive that misses a referenced table is rolled back. | `tests/restore-drill.sh` |
+| BK-08 | Views | Views match in every fixture. Materialized views are not covered. | Live fixtures |
+| BK-09 | Functions and triggers | Trigger functions and triggers match (PostgreSQL, SQLite, MySQL). A MySQL stored procedure is included. | Live fixtures |
+| BK-10 | Sequences and auto-increment | The PostgreSQL identity sequence state and SQLite `AUTOINCREMENT` match. | Live fixtures |
+| BK-11 | Roles and permissions | PostgreSQL row-level security and policies match. Roles are excluded: `pg_dump` does not export cluster roles. | Live fixtures |
+| BK-12 | Selective table backup | PostgreSQL `-mode selective` with `-table` or `-schema` restores only the selected objects. | `tests/restore-drill.sh` |
+| BK-13 | Dependency discovery | PostgreSQL types, referenced tables, views, and partitions in other schemas are included. | `tests/restore-drill.sh` |
+| BK-14 | Disk full | A file size limit below the export size makes `backup` and `remote-sqlite` fail with nothing uploaded and no temporary file left. A later run succeeds. | `go test ./tests -run TestBK14` |
+| BK-15 | Wrong credentials | PostgreSQL with an empty or wrong password file fails, uploads nothing, and does not print the password. Wrong storage credentials fail against MinIO. | `tests/restore-drill.sh`, `tests/live/minio.sh` |
+| BK-16 | Missing native tool | `check-config`, `backup`, `remote-<engine>`, and `serve` stop before any export when the engine tool is missing. The worker no longer starts without it. | `go test ./tests -run TestBK16` |
+
 ## Not yet tested
 
 - Direct `pg_restore` (direct connection) to Supabase (the Session pooler on port 5432 and SQL Editor paths are tested).

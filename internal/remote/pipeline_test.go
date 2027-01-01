@@ -97,11 +97,11 @@ func TestPipeline(t *testing.T) {
 	if verified, err := catalog.Verify(ctx, "good"); err != nil || verified.Signature != m.Signature {
 		t.Fatalf("catalog verification failed: %v", err)
 	}
-	if complete, err := catalog.Reconcile(ctx, "good"); err != nil || !complete {
-		t.Fatalf("completed artifact not recovered: %v %v", complete, err)
+	if digest, err := catalog.Reconcile(ctx, "good"); err != nil || digest != m.SHA256 {
+		t.Fatalf("completed artifact not recovered: %v %v", digest, err)
 	}
-	if complete, err := catalog.Reconcile(ctx, "missing"); err != nil || complete {
-		t.Fatalf("absent artifact not retryable: %v %v", complete, err)
+	if digest, err := catalog.Reconcile(ctx, "missing"); err != nil || digest != "" {
+		t.Fatalf("absent artifact not retryable: %v %v", digest, err)
 	}
 	if e = os.WriteFile(filepath.Join(dir, "orphan.age"), []byte("incomplete"), 0600); e != nil {
 		t.Fatal(e)

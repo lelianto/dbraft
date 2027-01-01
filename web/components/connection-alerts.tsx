@@ -15,10 +15,10 @@ type Settings = {
   maxAgeSeconds?: number;
   quotaWarningPercent?: number;
   quotaCriticalPercent?: number;
-  lastDelivery?: {at: string; delivered: boolean; status: number; attempts: number};
+  lastDelivery?: {at: string; delivered: boolean; status: number; attempts: number; unconfirmed?: true};
 };
 
-const channelName = (channel: AlertChannel) => channel === "webhook" ? "Webhook" : nativeChannels[channel].label;
+const channelName = (channel: AlertChannel) => channel === "webhook" ? "Webhook" : channel === "email" ? "Email (SMTP)" : nativeChannels[channel].label;
 
 export function ConnectionAlerts({database, scheduledAge}: {database: string; scheduledAge: boolean}) {
   const url = databaseURL("/api/connections/notifications", database);
@@ -78,6 +78,9 @@ export function ConnectionAlerts({database, scheduledAge}: {database: string; sc
       ...(channel === "pushover" && {userKey: data.get("userKey")}),
       ...((channel === "webhook" || channel === "discord" || channel === "slack") && {webhook: data.get("webhook")}),
       ...(channel === "webhook" && {bearer: data.get("bearer")}),
+      ...(channel === "email" && {host: data.get("host"), port: Number(data.get("port")), security: data.get("security"),
+        from: data.get("from"), to: data.get("to"),
+        ...(data.get("username") && {username: data.get("username"), password: data.get("password")})}),
       maxAgeSeconds: age ? Number(age) * 60 : undefined,
       quotaWarningPercent: warn ? Number(warn) : undefined,
       quotaCriticalPercent: crit ? Number(crit) : undefined,
@@ -90,13 +93,14 @@ export function ConnectionAlerts({database, scheduledAge}: {database: string; sc
   return <Card className="space-y-3">
     <h2 className="text-lg font-semibold">External backup alerts</h2>
     {settings?.configured && <p>
-      {channelName(settings.channel ?? "webhook")} connected{settings.channel === "webhook" ? ` to ${settings.host}` : ""}
+      {channelName(settings.channel ?? "webhook")} connected{settings.channel === "webhook" || settings.channel === "email" ? ` to ${settings.host}` : ""}
       {settings.maxAgeSeconds ? ` · Backup age limit ${settings.maxAgeSeconds / 60} minutes` : ""}
       {` · Quota alerts ${settings.quotaWarningPercent ?? 80}% / ${settings.quotaCriticalPercent ?? 95}%`}
     </p>}
     {settings?.lastDelivery && <p className="text-sm text-raft-muted">
-      Last delivery {settings.lastDelivery.delivered ? "succeeded" : "failed"} <time dateTime={settings.lastDelivery.at}>{new Date(settings.lastDelivery.at).toLocaleString()}</time>
-      {settings.lastDelivery.delivered ? "" : settings.lastDelivery.status ? ` (HTTP ${settings.lastDelivery.status})` : " (no response)"}
+      Last delivery {settings.lastDelivery.unconfirmed ? "unconfirmed" : settings.lastDelivery.delivered ? "succeeded" : "failed"} <time dateTime={settings.lastDelivery.at}>{new Date(settings.lastDelivery.at).toLocaleString()}</time>
+      {settings.lastDelivery.delivered || settings.lastDelivery.unconfirmed ? "" : settings.lastDelivery.status
+        ? ` (${settings.channel === "email" ? "SMTP" : "HTTP"} ${settings.lastDelivery.status})` : " (no response)"}
     </p>}
     {settings?.enabled ? <form key={saves} className="dashboard-form grid gap-3" onSubmit={save}>
       <div className="grid gap-1">
@@ -149,6 +153,36 @@ export function ConnectionAlerts({database, scheduledAge}: {database: string; sc
       {channel === "webhook" && <label className="grid gap-1">Webhook bearer token (optional)
         <input className={field} name="bearer" type="password" autoComplete="off" disabled={busy}/>
       </label>}
+      {channel === "email" && <>
+        <div className="grid gap-3 sm:grid-cols-[1fr_8rem_10rem]">
+          <label className="grid gap-1">SMTP host
+            <input className={field} name="host" autoComplete="off" required placeholder="smtp.example.com" disabled={busy}/>
+          </label>
+          <label className="grid gap-1">Port
+            <input className={field} name="port" type="number" min={1} max={65535} required defaultValue={587} disabled={busy}/>
+          </label>
+          <label className="grid gap-1">Security
+            <select className={field} name="security" defaultValue="starttls" disabled={busy}>
+              <option value="starttls">STARTTLS</option>
+              <option value="tls">TLS</option>
+            </select>
+          </label>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1">SMTP username (optional)
+            <input className={field} name="username" autoComplete="off" disabled={busy}/>
+          </label>
+          <label className="grid gap-1">SMTP password
+            <input className={field} name="password" type="password" autoComplete="off" disabled={busy}/>
+          </label>
+        </div>
+        <label className="grid gap-1">From
+          <input className={field} name="from" autoComplete="off" required placeholder="DBRaft <alerts@example.com>" disabled={busy}/>
+        </label>
+        <label className="grid gap-1">To (comma-separated, up to 10)
+          <input className={field} name="to" autoComplete="off" required placeholder="ops@example.com" disabled={busy}/>
+        </label>
+      </>}
       {scheduledAge && <label className="grid gap-1">Maximum scheduled backup age in minutes (optional)
         <input className={field} name="maxAge" type="number" min={1} max={525600} defaultValue={settings.maxAgeSeconds ? settings.maxAgeSeconds / 60 : ""} disabled={busy}/>
       </label>}

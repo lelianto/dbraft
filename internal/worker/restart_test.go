@@ -49,8 +49,8 @@ func TestRestartRecoversAcceptedDeliveriesAndReportsUncertainState(t *testing.T)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	done, err := w.StartRecovery(ctx, func(_ context.Context, id string) (bool, error) {
-		switch id {
+	done, err := w.StartRecovery(ctx, func(_ context.Context, record Record) (bool, error) {
+		switch record.ID {
 		case ids["completed"]:
 			return true, nil
 		case ids["missing"], ids["upload-uncertain"], ids["legacy-delivery"]:
@@ -123,4 +123,40 @@ func TestStateDirectoryRejectsSecondProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened.Close()
+}
+
+func TestUploadPlanIsSavedAtTheUploadBoundary(t *testing.T) {
+	plan := UploadPlan{Destinations: []string{"primary:archive", "mirror:archive"}, SHA256: strings.Repeat("a", 64)}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "accepted.json")
+	run := func(ctx context.Context, _ string, beforeUpload func() error) error {
+		PlanUpload(ctx, plan)
+		if err := beforeUpload(); err != nil {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var saved Record
+		if err := json.Unmarshal(raw, &saved); err != nil {
+			t.Fatal(err)
+		}
+		if saved.UploadState != uploadStarted || saved.UploadPlan == nil || saved.UploadPlan.SHA256 != plan.SHA256 ||
+			!slices.Equal(saved.UploadPlan.Destinations, plan.Destinations) {
+			t.Fatalf("upload began without its saved plan: %+v", saved)
+		}
+		return nil
+	}
+	w, err := New(strings.Repeat("w", 32), dir, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := Record{ID: "accepted", Status: "running", UploadState: uploadPending}
+	if err := saveRecord(dir, path, record, true); err != nil {
+		t.Fatal(err)
+	}
+	if finished, err := w.finish(context.Background(), record, path, run); err != nil || finished.Status != "succeeded" {
+		t.Fatalf("finish: %+v, %v", finished, err)
+	}
 }

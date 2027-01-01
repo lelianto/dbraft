@@ -105,7 +105,7 @@ export function issueDownloadLink(input: {
   };
 }
 
-export function consumeDownloadLink(token: string | null, expectedDatabaseId: string): ConsumedDownloadLink {
+export function consumeDownloadLink(token: string | null, expectedDatabaseId: string, beforeConsume: (backupId: string) => void): ConsumedDownloadLink {
   if (!token || !tokenPattern.test(token)) {
     throw new RequestError(404, "Download link is invalid or unavailable.");
   }
@@ -141,13 +141,13 @@ export function consumeDownloadLink(token: string | null, expectedDatabaseId: st
         db.exec("ROLLBACK");
         throw new RequestError(410, "Download link has reached its download limit.");
       }
-      const nextDownloads = row.downloads + 1;
-      db.prepare("UPDATE download_links SET downloads=? WHERE token_hash=?").run(nextDownloads, hash);
-      db.exec("COMMIT");
-
       if (row.artifact !== "manifest" && row.artifact !== "encrypted-archive") {
         throw new RequestError(400, "Unsupported download artifact.");
       }
+      beforeConsume(row.backup_id);
+      const nextDownloads = row.downloads + 1;
+      db.prepare("UPDATE download_links SET downloads=? WHERE token_hash=?").run(nextDownloads, hash);
+      db.exec("COMMIT");
       return {
         databaseId: row.database_id,
         backupId: row.backup_id,

@@ -158,6 +158,22 @@ DBRAFT_REMOTE="$manual_remote" "$fixture/dbraft" restore-archive -id "${manual_n
   -identity "$fixture/identity" -output "$fixture/by-id.dump" >/dev/null
 cmp "$fixture/manual.dump" "$fixture/by-id.dump"
 
+# BK-15: wrong or missing database credentials fail closed and upload nothing.
+manual_objects="$(find "$fixture/manual" -type f | wc -l | tr -d ' ')"
+printf '127.0.0.1:%s:backup_source:drill_reader:wrong-password\n' "$PGPORT" >"$fixture/wrong-password-pgpass"
+for passfile in "$fixture/wrong-pgpass" "$fixture/wrong-password-pgpass"; do
+  if DBRAFT_REMOTE="$manual_remote" PGPASSFILE="$passfile" "$fixture/dbraft" backup -source postgres \
+      >"$fixture/credentials.log" 2>&1; then
+    printf 'Backup succeeded with wrong database credentials\n' >&2
+    exit 1
+  fi
+  if grep -F 'wrong-password' "$fixture/credentials.log" >/dev/null; then
+    printf 'Backup error output contains the database password\n' >&2
+    exit 1
+  fi
+done
+[[ "$(find "$fixture/manual" -type f | wc -l | tr -d ' ')" == "$manual_objects" ]]
+
 worker_url="http://$BACKUP_LISTEN_ADDR"
 delivery_auth="Authorization: Bearer $BACKUP_WORKER_TOKEN"
 management_auth="Authorization: Bearer $BACKUP_MANAGEMENT_TOKEN"
@@ -235,16 +251,21 @@ await_replay fixture-interrupted
 fresh="$(delivery_id fixture-normal)"
 [[ "$(post_delivery fixture-normal 1)" == 202 ]]
 await_status "$fresh" succeeded
-jq -e '.UploadState == "started"' "$BACKUP_STATE_DIR/$fresh.json" >/dev/null
 await_replay fixture-normal
 cmp "$fixture/delivery.json" "$BACKUP_STATE_DIR/$fresh.json"
 curl -fsS --max-time 5 -H "$management_auth" "$worker_url/manage/backup-freshness?maxAgeSeconds=900" \
   | jq -e --arg id "$fresh" '.status == "fresh" and .id == $id' >/dev/null
 
 original_manifest="$fixture/remote/$fresh.age.json"
+jq -e --arg destination "$BACKUP_REMOTE" --slurpfile manifest "$original_manifest" \
+  '.UploadState == "started" and .UploadPlan.Destinations == [$destination] and .UploadPlan.SHA256 == $manifest[0].SHA256' \
+  "$BACKUP_STATE_DIR/$fresh.json" >/dev/null
 cp "$original_manifest" "$fixture/original-manifest.json"
 stop_worker
-seed_interrupted "$fresh" started
+# Keep the persisted upload plan when simulating a crash before the final status write.
+jq '.Status = "running" | .Finished = "0001-01-01T00:00:00Z"' \
+  "$BACKUP_STATE_DIR/$fresh.json" >"$fixture/interrupted.json"
+mv "$fixture/interrupted.json" "$BACKUP_STATE_DIR/$fresh.json"
 start_worker
 await_status "$fresh" succeeded
 cmp "$original_manifest" "$fixture/original-manifest.json"

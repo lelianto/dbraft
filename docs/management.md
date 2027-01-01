@@ -96,6 +96,7 @@ Save a destination with `{"action":"save","channel":"<channel>"}` and the fields
 | `gotify` (self-hosted mode) | `serverURL` for the HTTPS server or base path, `appToken` from Gotify's Apps tab | The Gotify server hostname |
 | `pushover` | `appToken` from a registered application, `userKey` for a user or group | `api.pushover.net` |
 | `ntfy` (self-hosted mode) | `serverURL` for the HTTPS origin, `topic`, optional `bearer` or `username` and `password` | The ntfy server hostname |
+| `email` (self-hosted mode) | `host`, `port` (number), `security` as `starttls` or `tls`, `from`, `to` as up to 10 comma-separated addresses, optional `username` with `password` | The SMTP server hostname |
 
 `maxAgeSeconds`, `quotaWarningPercent`, and `quotaCriticalPercent` apply to every channel. Credentials are encrypted with the managed key and never returned. The generic webhook receives JSON with `database`, `name`, `kind`, and event details.
 
@@ -104,5 +105,7 @@ For Gotify, enter the base URL such as `https://gotify.example.com` or `https://
 Pushover uses priorities 1 for critical alerts, 0 for warnings, and -1 for informational or resolved alerts. Save the credentials and select **Send test notification** to confirm they work. Pushover quota responses with a future reset beyond the retry window end the current attempt. [Pushover Message API](https://pushover.net/api)
 
 For ntfy, enter the server origin such as `https://ntfy.example.com` and use a separate topic name. DBRaft sends the topic in the JSON request and credentials in the HTTPS authorization header. The topic is stored with the encrypted connection settings. Use an access-controlled topic for private alerts. ntfy priorities are 5 for critical alerts, 4 for warnings, 3 for informational alerts, and 2 for resolved alerts. [ntfy publishing documentation](https://docs.ntfy.sh/publish/)
+
+For email, DBRaft always uses TLS. `starttls` (usually port 587) upgrades the connection and requires STARTTLS, and `tls` (usually port 465) starts encrypted. The server certificate must be valid for the host name. To trust a private CA, start the dashboard with `NODE_EXTRA_CA_CERTS=/path/to/ca.pem`. DBRaft stores the username and password in the encrypted connection settings and sends them with `AUTH PLAIN` only after TLS is established. Alerts use plain-text MIME that works with 7-bit relays. A connection failure or temporary `4xx` reply before `DATA` finishes can trigger up to three attempts, waiting 0.5 and then 1 second. If the connection drops after the message was sent but before the server confirms it, the dashboard shows the delivery as unconfirmed and later monitoring passes skip that alert to avoid sending duplicates. The dashboard omits server reply text, which can echo addresses or credentials.
 
 A delivery is tried up to three times for rate limits and server errors, waiting at most five seconds between tries. If it still fails, the next monitoring pass sends the incident again. An accepted incident is sent once per destination. `lastDelivery` in the `GET` response shows the latest attempt. Saving, testing, and disabling a destination are recorded in the audit log.

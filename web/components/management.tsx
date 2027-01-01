@@ -23,7 +23,7 @@ type History = {
   pageSize: number;
   pageCount: number;
 };
-type BackupAlert = {id: string; kind: string; since: string};
+type BackupAlert = {id: string; kind: string; since: string; destinations?: string[]};
 type IntegrityIssue = {backupId?: string; object?: string; kind: string; detail?: string};
 type IntegrityReport = {destination?: string; scannedAt?: string; scanned?: number; healthy?: string[]; issues?: IntegrityIssue[]; truncated?: boolean};
 type IntegrityState = {available: boolean; report: IntegrityReport | null};
@@ -522,6 +522,8 @@ export function Management({database, view, historyVersion}: {
                 <strong>{alert.kind === "failed" ? "Failed" : alert.kind === "stalled" ? "Stalled" :
                   drillAlertLabel(alert.kind) ?? alert.kind.replaceAll("-", " ")}</strong>
                 <span className="execution-id">{alert.id}</span><span>{timestamp(alert.since)}</span>
+                {Array.isArray(alert.destinations) && alert.destinations.length > 0 &&
+                  <span className="break-all">Destinations needing attention {alert.destinations.join(", ")}</span>}
               </li>)}
             </ul>}
         </Card>

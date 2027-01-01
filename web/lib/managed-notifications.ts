@@ -1,7 +1,8 @@
 import {createHash} from "node:crypto";
 import {join} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
-import {alertRequest, deliver, deliveryError, nativeChannels, nativeTarget, type AlertChannel, type AlertEvent, type AlertTarget, type DeliveryResult, type NativeChannel} from "./alert-channels";
+import {alertRequest, deliver, deliveryError, emailContent, nativeChannels, nativeTarget, type AlertChannel, type AlertEvent, type AlertTarget, type DeliveryResult, type NativeChannel} from "./alert-channels";
+import {emailTarget, sendMail, type EmailTarget} from "./smtp";
 import {sanitize} from "./audit";
 import {dbraftEnv} from "./env";
 import {managedConnections, managedEnabled, type ManagedConnection} from "./managed-connections";
@@ -26,10 +27,11 @@ function availableChannels(): AlertChannel[] {
     const host = nativeChannels[channel].host;
     return host !== undefined && hosts.delete(host);
   });
-  return hosts.size && !googleWorkspaces() ? ["webhook", ...native, "gotify", "ntfy"] : native;
+  return hosts.size && !googleWorkspaces() ? ["webhook", ...native, "gotify", "ntfy", "email"] : native;
 }
 
-type Delivery = DeliveryResult & {at: string; kind: string};
+type NotificationResult = DeliveryResult & {unconfirmed?: true};
+type Delivery = NotificationResult & {at: string; kind: string};
 const deliveryKey = "notification-last-delivery";
 
 export function notificationSummary(connection: ManagedConnection) {
@@ -53,6 +55,20 @@ export function clearDeliveryRecord(connection: ManagedConnection) {
 
 function alertTarget(input: Record<string, unknown>): AlertTarget {
   const {channel = "webhook", webhook, bearer} = input;
+  if (channel === "email") {
+    let target: EmailTarget;
+    try {
+      target = emailTarget(input);
+    } catch (error) {
+      throw new RequestError(400, (error as Error).message);
+    }
+    // Like webhooks, email reaches an operator-chosen server, so it needs an approved host in self-hosted mode.
+    const host = new URL(target.webhook).hostname;
+    if (googleWorkspaces() || !allowedHosts().has(host)) {
+      throw new RequestError(400, `Add ${host} to DBRAFT_ALERT_HOSTS to send email alerts through it in self-hosted mode.`);
+    }
+    return target;
+  }
   if (isNative(channel)) {
     const {label, host} = nativeChannels[channel];
     const hosts = allowedHosts();
@@ -111,20 +127,31 @@ export function alertDestination(input: Record<string, unknown>): NonNullable<Ma
   };
 }
 
-export async function sendNotification(connection: ManagedConnection, event: AlertEvent, key: string) {
+export async function sendNotification(connection: ManagedConnection, event: AlertEvent, key: string, mode: "manual" | "automatic" = "manual") {
   if (!connection.alerts) throw new RequestError(409, "Save a notification destination before sending a notification.");
   const target = alertDestination(connection.alerts);
   const origin = dbraftEnv("DASHBOARD_ORIGIN", "DASHBOARD_ORIGIN");
-  const request = alertRequest(target, {id: connection.id, name: target.channel ? sanitize(connection.name, 200) : connection.name,
-    dashboard: origin && origin + "/dashboard", event}, key);
-  const result = await deliver(request, {fetch, sleep});
+  const message = {id: connection.id, name: target.channel ? sanitize(connection.name, 200) : connection.name,
+    dashboard: origin && origin + "/dashboard", event};
+  let result: NotificationResult;
+  if (target.channel === "email") {
+    const mail = await sendMail(target as EmailTarget, {...emailContent(message), messageId: key}, {sleep});
+    result = {delivered: mail.delivered, status: mail.code, attempts: mail.attempts, ...(mail.unconfirmed && {unconfirmed: true})};
+  } else {
+    result = await deliver(alertRequest(target, message, key), {fetch, sleep});
+  }
   try {
     const delivery: Delivery = {at: new Date().toISOString(), kind: event.kind, ...result};
     writeSetting(connection, deliveryKey, JSON.stringify(delivery));
   } catch {
     // A delivered alert must not be repeated because its record could not be saved.
   }
+  if (result.unconfirmed) {
+    if (mode === "automatic") return "unconfirmed";
+    throw new RequestError(502, "The SMTP server may have accepted the message, but did not confirm delivery.");
+  }
   if (!result.delivered) throw new RequestError(502, deliveryError(target.channel ?? "webhook", result.status));
+  return "delivered";
 }
 
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -132,6 +159,7 @@ const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(va
 // Identifies where incidents were sent, including recipients that share a delivery URL.
 function destination({alerts}: ManagedConnection) {
   if (alerts?.channel === "ntfy") return [alerts.channel, alerts.webhook, alerts.topic];
+  if (alerts?.channel === "email") return [alerts.channel, alerts.webhook, alerts.from, alerts.to];
   if (alerts?.channel === "gotify" || alerts?.channel === "pushover") {
     return [alerts.channel, alerts.webhook, alerts.appToken, alerts.userKey];
   }
@@ -176,9 +204,10 @@ function writeIncident(connection: ManagedConnection, key: string, op: "has" | "
 }
 
 async function report(connection: ManagedConnection, event: AlertEvent) {
-  const key = "notification-" + digest([destination(connection), event]);
+  const {destinations, ...incident} = event;
+  const key = "notification-" + digest([destination(connection), incident]);
   if (writeIncident(connection, key, "has")) return;
-  await sendNotification(connection, event, key);
+  await sendNotification(connection, event, key, "automatic");
   writeIncident(connection, key, "put");
 }
 
@@ -201,16 +230,16 @@ export async function evaluateQuotaNotification(
   if (usedPercent >= criticalPercent) {
     if (previousState !== "critical") {
       const key = "quota-critical-" + digest([destination(connection), criticalPercent, previousState ?? "ok"]);
-      await sendNotification(connection, {
+      const outcome = await sendNotification(connection, {
         kind: "quota-critical",
         usedPercent,
         thresholdPercent: criticalPercent,
         used,
         total,
         free,
-      }, key);
+      }, key, "automatic");
       writeSetting(connection, stateKey, "critical");
-      return {status: "critical", usedPercent, notified: "quota-critical"};
+      return {status: "critical", usedPercent, notified: outcome === "delivered" ? "quota-critical" : null};
     }
     return {status: "critical", usedPercent, notified: null};
   }
@@ -218,16 +247,16 @@ export async function evaluateQuotaNotification(
   if (usedPercent >= warningPercent) {
     if (previousState !== "warning" && previousState !== "critical") {
       const key = "quota-warning-" + digest([destination(connection), warningPercent, previousState ?? "ok"]);
-      await sendNotification(connection, {
+      const outcome = await sendNotification(connection, {
         kind: "quota-warning",
         usedPercent,
         thresholdPercent: warningPercent,
         used,
         total,
         free,
-      }, key);
+      }, key, "automatic");
       writeSetting(connection, stateKey, "warning");
-      return {status: "warning", usedPercent, notified: "quota-warning"};
+      return {status: "warning", usedPercent, notified: outcome === "delivered" ? "quota-warning" : null};
     }
     if (previousState === "critical") {
       writeSetting(connection, stateKey, "warning");
@@ -237,7 +266,7 @@ export async function evaluateQuotaNotification(
 
   if (previousState === "warning" || previousState === "critical") {
     const key = "quota-recovered-" + digest([destination(connection), previousState, usedPercent]);
-    await sendNotification(connection, {
+    const outcome = await sendNotification(connection, {
       kind: "quota-recovered",
       usedPercent,
       warningPercent,
@@ -245,9 +274,9 @@ export async function evaluateQuotaNotification(
       used,
       total,
       free,
-    }, key);
+    }, key, "automatic");
     writeSetting(connection, stateKey, null);
-    return {status: "ok", usedPercent, notified: "quota-recovered"};
+    return {status: "ok", usedPercent, notified: outcome === "delivered" ? "quota-recovered" : null};
   }
 
   return {status: "ok", usedPercent, notified: null};
@@ -267,8 +296,11 @@ export async function monitorConnectionNotifications(connection: ManagedConnecti
   }
   writeIncident(connection, "notification-" + digest([destination(connection), availability]), "clear");
   const {items} = await alertResponse.json();
-  for (const item of items as Array<{id: string; kind: string; since: string}>) {
-    await report(connection, {kind: item.kind, execution: item.id, since: item.since});
+  for (const item of items as Array<{id: string; kind: string; since: string; destinations?: unknown}>) {
+    const destinations = Array.isArray(item.destinations) ? item.destinations
+      .filter(value => typeof value === "string" && /^[A-Za-z0-9_-]+:[A-Za-z0-9_/-]*$/.test(value))
+      .slice(0, 5).map(value => value.slice(0, 180)) : [];
+    await report(connection, {kind: item.kind, execution: item.id, since: item.since, ...(destinations.length && {destinations})});
   }
   const storageResponse = await fetchWorker("storage").catch(() => undefined);
   const storageBody = storageResponse?.ok ? await storageResponse.json().catch(() => null) : null;

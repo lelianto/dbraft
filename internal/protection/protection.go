@@ -101,7 +101,9 @@ type ReplicationResult struct {
 	Failed    map[string]string `json:"failed,omitempty"`
 }
 
-// ReplicateEncrypted fans out an encrypted backup artifact across multiple destinations.
+// ReplicateEncrypted fans out an encrypted backup artifact across multiple
+// destinations in memory. Real backups use remote.RunWithReplicas, which also
+// verifies and signs each copy.
 func ReplicateEncrypted(ctx context.Context, spec storage.ObjectSpec, ciphertext []byte, destinations []Destination, requireIndependentCreds bool) (ReplicationResult, error) {
 	if err := ctx.Err(); err != nil {
 		return ReplicationResult{}, err

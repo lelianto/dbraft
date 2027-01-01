@@ -53,6 +53,8 @@ func validArchiveManifest(m Manifest) bool {
 	}
 }
 
+var errRemoteMismatch = errors.New("remote integrity mismatch")
+
 func verifyBytes(ctx context.Context, m Manifest) error {
 	if !validArchiveManifest(m) {
 		return errors.New("invalid manifest")
@@ -72,7 +74,7 @@ func verifyBytes(ctx context.Context, m Manifest) error {
 		return fmt.Errorf("remote read failed: %w", err)
 	}
 	if count.n != m.Bytes || hex.EncodeToString(h.Sum(nil)) != m.SHA256 {
-		return errors.New("remote integrity mismatch")
+		return errRemoteMismatch
 	}
 	return nil
 }
