@@ -9,6 +9,7 @@ import {connectionEnv, runMysqlClient, testConnection} from "./managed-tools";
 import {backupEnv, dbraftBinary} from "./managed-worker";
 import {mysqlClientArgs} from "./mysql-client";
 import {RequestError} from "./request-error";
+import {BackupInUseError, holdBackup} from "./backup-leases";
 
 const exec = promisify(execFile);
 const backupID = /^[A-Za-z0-9_-]{1,100}$/;
@@ -85,8 +86,35 @@ async function recoverArchive(connection: ManagedConnection, dir: string, body: 
   return path;
 }
 
+/** The remote backup ID a restore or download reads, from its ID or its signed manifest path. */
+function selectedBackup(body: Record<string, unknown>) {
+  const {id, manifest} = body;
+  if (typeof id === "string") return backupID.test(id) ? id : undefined;
+  const path = manifest && typeof manifest === "object" ? (manifest as {Path?: unknown}).Path : undefined;
+  if (typeof path !== "string" || !path.endsWith(".age")) return undefined;
+  const name = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf(":")) + 1, -".age".length);
+  return backupID.test(name) ? name : undefined;
+}
+
+/** Stops retention from deleting the selected backup until the operation finishes. */
+function leaseSelection(connection: ManagedConnection, body: Record<string, unknown>) {
+  const id = selectedBackup(body);
+  if (!id) return () => {};
+  try {
+    return holdBackup(connection.id, id);
+  } catch (error) {
+    if (error instanceof BackupInUseError) throw new RequestError(409, error.message);
+    throw error;
+  }
+}
+
 export async function downloadArchive(connection: ManagedConnection, dir: string, body: Record<string, unknown>, signal: AbortSignal) {
-  return recoverArchive(connection, dir, body, signal);
+  const release = leaseSelection(connection, body);
+  try {
+    return await recoverArchive(connection, dir, body, signal);
+  } finally {
+    release();
+  }
 }
 
 function databaseName(connection: ManagedConnection) {
@@ -152,6 +180,7 @@ export async function restoreDatabase(connection: ManagedConnection, dir: string
   if (body.confirmation !== targetName) throw new RequestError(400, "Type the restore database name to continue.");
   const address = databaseAddress(target);
   if (activeRestores.has(address)) throw new RequestError(409, "A restore is already running for this database.");
+  const release = leaseSelection(connection, body);
   activeRestores.add(address);
   try {
     const targetDir = join(dir, "target");
@@ -217,6 +246,7 @@ export async function restoreDatabase(connection: ManagedConnection, dir: string
     }
   } finally {
     activeRestores.delete(address);
+    release();
   }
 }
 

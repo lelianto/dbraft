@@ -73,6 +73,27 @@ Synthetic data on disposable databases that were deleted after the tests. Storag
 | 2026-12-21 | Worker endpoints `GET/POST /manage/integrity*`, persistence across restarts, `integrity-*` alerts, limit validation, and rejection while the worker is busy | Passed | `go test ./internal/worker -run TestIntegrityScanEndpointAndPersistence -count=1` |
 | 2026-12-21 | Dashboard API `view=integrity` and `action=integrity-scan` including auth, origin, and limit validation | Passed | `node --test web/tests/management.test.mjs` |
 
+## Retention safety (RT-01 to RT-10)
+
+Retention never deletes on its own. A deletion needs a fresh dry run on the worker, the exact IDs from that dry run, and the word `DELETE`. Tests use fixed timestamps and in-memory or local `rclone` storage. Evidence from 2027-01-01.
+
+| ID | Scenario | Expected behavior | Test |
+| --- | --- | --- | --- |
+| RT-01 | Minimum keep | The newest `minKeep` verified backups are kept for `minimum`, whatever their age. `minKeep` below 2 is rejected. | `go test ./internal/retention -run TestRT01` |
+| RT-02 | Maximum age eligibility | Only backups strictly older than the maximum age can be candidates. A backup exactly at the limit is `recent`. | `go test ./internal/retention -run TestRT02` |
+| RT-03 | Dry run does not delete | Repeated previews, and a preview sent with a deletion body, call no delete. | `go test ./internal/worker -run TestRT03` |
+| RT-04 | Unverified backup protection | Unverified backups are never candidates and do not count toward the minimum. Selecting one returns `409`. | `go test ./internal/retention -run TestRT04`, `go test ./internal/worker -run TestRT04` |
+| RT-05 | Backup in use | The worker refuses deletion with `503` while a backup, restore drill or integrity scan holds its lock. The dashboard refuses with `409` while it restores or downloads a selected backup, and refuses a restore or download of a backup that retention is deleting. | `go test ./internal/worker -run TestRT05`, `node --test web/tests/backup-leases.test.mjs` |
+| RT-06 | Failure during deletion | Deletion stops at the first failure and reports the exact `deleted` list and the `unresolved` ID. The next dry run shows what is left. | `go test ./internal/worker -run TestRT06` |
+| RT-07 | Incremental chain dependency | Any backup that remains, including a candidate or an unverified copy, keeps every ancestor (`dependency`), so a chain is deleted from its newest end. A missing parent, a loop, or a parent that is not older fails closed with no plan. Current archives are all full backups, so the worker does not yet set parents. | `go test ./internal/retention -run TestRT07` |
+| RT-08 | Last recoverable backup | Old copies within the minimum, the last restore-tested backup, and inventories with fewer than two verified copies produce no candidates. | `go test ./internal/retention -run TestRT08` |
+| RT-09 | Object Lock cannot be bypassed | A provider refusal is not retried and stops the run. A refused archive stays verifiable. If only the manifest is refused, the backup is reported as unverified instead of recoverable. No bypass header is sent. Live S3 Object Lock is tracked in #29. | `go test ./internal/worker -run TestRT09`, `go test ./internal/remote -run TestRT09` |
+| RT-10 | Cross-workspace deletion | A workspace cannot preview, change the policy for, or delete backups of another workspace's connection (`404`). | `node --test web/tests/workspaces.test.mjs` |
+
+Selections cannot be forged: a wrong confirmation, unknown fields, invalid or duplicate IDs, more than 100 IDs, a weaker policy in the query, and IDs outside the fresh dry run are all rejected (`go test ./internal/worker -run TestRetentionSelectionCannotBeForged`).
+
+The dashboard leases cover one dashboard process. A restore run with the CLI on another host is not visible to retention, so pause retention while restoring by hand.
+
 ## Not yet tested
 
 - Direct `pg_restore` (direct connection) to Supabase (the Session pooler on port 5432 and SQL Editor paths are tested).

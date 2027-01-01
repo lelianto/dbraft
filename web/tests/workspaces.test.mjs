@@ -122,6 +122,11 @@ globalThis.fetch = (url, options) => String(url) === "https://www.googleapis.com
     assert.equal((await request("/api/connections/operations?database=" + foreign, token, {action:"restore"})).status, 404);
     assert.equal((await request("/api/connections/storage?database=" + foreign, token)).status, 404);
     assert.equal((await request("/api/manage?database=" + foreign, token)).status, 404);
+    // RT-10: retention in one workspace can neither preview nor delete another workspace's backups.
+    for (const payload of [{action:"retention-dry-run"}, {action:"retention-delete", confirm:"DELETE", ids:["nightly_01"]},
+      {action:"retention-policy", days:1, minKeep:2}]) {
+      assert.equal((await request("/api/manage?database=" + foreign, token, payload)).status, 404, payload.action);
+    }
     assert.equal((await request("/api/tools", token, {action:"iac", database:foreign, format:"terraform"})).status, 404);
   }
   const delAlice = await request("/api/connections", a, {action:"delete", id:alice, confirmation:"Alice database"});

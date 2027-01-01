@@ -12,6 +12,9 @@ type Entry struct {
 	Path     string
 	Created  time.Time
 	Verified bool
+	// Parent is the backup this one needs for a restore, such as the base of an
+	// incremental chain. Empty for a full backup.
+	Parent string
 }
 
 // Tiers are Grandfather-Father-Son keep counts. Each tier keeps the newest
@@ -58,20 +61,28 @@ func Plan(entries []Entry, now time.Time, maxAge time.Duration, minKeep int) []s
 
 // Evaluate applies the policy without deleting anything. A verified backup is a
 // candidate only when it is outside the minimum keep set, older than the
-// maximum age, and not held by a tier. Tiers can only add protection.
+// maximum age, not held by a tier, and no remaining backup depends on it.
+// Tiers and dependencies can only add protection.
 func Evaluate(entries []Entry, now time.Time, policy Policy) Decision {
 	if policy.MaxAge <= 0 || policy.MinKeep < 2 || !policy.Tiers.valid() {
 		return Decision{}
 	}
-	seen := make(map[string]bool, len(entries))
+	byPath := make(map[string]Entry, len(entries))
 	items := make([]Entry, 0, len(entries))
 	for _, e := range entries {
-		if e.Path == "" || seen[e.Path] || e.Created.IsZero() || e.Created.After(now) {
+		if _, dup := byPath[e.Path]; e.Path == "" || dup || e.Created.IsZero() || e.Created.After(now) {
 			return Decision{}
 		}
-		seen[e.Path] = true
+		byPath[e.Path] = e
 		if e.Verified {
 			items = append(items, e)
+		}
+	}
+	// A parent must exist and be strictly older than its dependent, which also
+	// rules out self references and loops.
+	for _, e := range entries {
+		if parent, ok := byPath[e.Parent]; e.Parent != "" && (!ok || !parent.Created.Before(e.Created)) {
+			return Decision{}
 		}
 	}
 	slices.SortFunc(items, func(a, b Entry) int {
@@ -94,7 +105,7 @@ func Evaluate(entries []Entry, now time.Time, policy Policy) Decision {
 		{name: "yearly", count: policy.Tiers.Yearly, period: func(t time.Time) string { return t.Format("2006") }},
 	}
 
-	var decision Decision
+	held := make([][]string, len(items))
 	for i, e := range items {
 		var reasons []string
 		if i < policy.MinKeep {
@@ -116,6 +127,24 @@ func Evaluate(entries []Entry, now time.Time, policy Policy) Decision {
 				t.count--
 				reasons = append(reasons, t.name)
 			}
+		}
+		held[i] = reasons
+	}
+
+	// Any backup that exists, even a candidate or an unverified one, keeps its
+	// whole chain. A chain is therefore deleted from its newest end.
+	needed := make(map[string]bool)
+	for _, e := range entries {
+		for parent := e.Parent; parent != "" && !needed[parent]; parent = byPath[parent].Parent {
+			needed[parent] = true
+		}
+	}
+
+	var decision Decision
+	for i, e := range items {
+		reasons := held[i]
+		if needed[e.Path] {
+			reasons = append(reasons, "dependency")
 		}
 		if len(reasons) == 0 {
 			decision.Candidates = append(decision.Candidates, e.Path)
