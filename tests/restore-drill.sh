@@ -158,6 +158,22 @@ DBRAFT_REMOTE="$manual_remote" "$fixture/dbraft" restore-archive -id "${manual_n
   -identity "$fixture/identity" -output "$fixture/by-id.dump" >/dev/null
 cmp "$fixture/manual.dump" "$fixture/by-id.dump"
 
+# BK-15: wrong or missing database credentials fail closed and upload nothing.
+manual_objects="$(find "$fixture/manual" -type f | wc -l | tr -d ' ')"
+printf '127.0.0.1:%s:backup_source:drill_reader:wrong-password\n' "$PGPORT" >"$fixture/wrong-password-pgpass"
+for passfile in "$fixture/wrong-pgpass" "$fixture/wrong-password-pgpass"; do
+  if DBRAFT_REMOTE="$manual_remote" PGPASSFILE="$passfile" "$fixture/dbraft" backup -source postgres \
+      >"$fixture/credentials.log" 2>&1; then
+    printf 'Backup succeeded with wrong database credentials\n' >&2
+    exit 1
+  fi
+  if grep -F 'wrong-password' "$fixture/credentials.log" >/dev/null; then
+    printf 'Backup error output contains the database password\n' >&2
+    exit 1
+  fi
+done
+[[ "$(find "$fixture/manual" -type f | wc -l | tr -d ' ')" == "$manual_objects" ]]
+
 worker_url="http://$BACKUP_LISTEN_ADDR"
 delivery_auth="Authorization: Bearer $BACKUP_WORKER_TOKEN"
 management_auth="Authorization: Bearer $BACKUP_MANAGEMENT_TOKEN"

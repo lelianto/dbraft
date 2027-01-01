@@ -114,6 +114,28 @@ Every failure case must exit with an error, publish no output file, and leave th
 | RS-13 | Resource bounds | A bounded restore refuses ciphertext above the limit before decrypting and accepts an archive at the limit. | `go test ./internal/remote -run TestRS13` |
 | RS-14 | Key rotation | Partly covered. Backups signed before and after a manifest key rotation verify and restore. Rotating the `age` identity is not tested: older archives need the older identity. | `go test ./internal/remote -run TestPipelineKeyringRotation` |
 | RS-15 | Concurrent restores | Four restores of one backup to separate files all succeed. Two restores to the same file produce one success and no overwrite. Two database restores into one target produce exactly one success. | `go test ./internal/remote -run TestRS15`, `tests/restore-drill.sh` (`restore_direct_race`) |
+## Backup correctness (BK-01 to BK-16)
+
+The shared fixtures are `tests/live/<engine>-fixture.sql` (or `.js` for MongoDB), and the matching `-verify` file prints a snapshot that must be equal on the source and the restored copy. The failure cases BK-14 to BK-16 must exit with an error and leave no remote object or temporary file behind. Evidence from 2027-01-01.
+
+| ID | Scenario | Engines and result | Test |
+| --- | --- | --- | --- |
+| BK-01 | Empty database | SQLite with no tables and with an empty table backs up, restores, and passes `integrity_check`. | `go test ./tests -run TestBK01` |
+| BK-02 | Populated data | PostgreSQL, SQLite, MySQL, MariaDB and MongoDB snapshots match after restore. | `tests/live/minio.sh`, `tests/live/sqlite.sh`, `tests/restore-drill.sh`, live provider scripts |
+| BK-03 | Concurrent writes | SQLite: a transactional writer runs during the backup and the restored ledger invariant holds. Not yet covered for other engines. | `tests/live/sqlite.sh` |
+| BK-04 | Large database memory bounds | Not covered. Exports stream to a staged file, but no test measures memory on a large database. | None |
+| BK-05 | Unicode | Partly covered: accented text in the PostgreSQL, SQLite and MySQL fixtures. Emoji are not in the fixtures yet. | Live fixtures |
+| BK-06 | Binary data | `bytea` and `BLOB` values match by digest. | Live fixtures |
+| BK-07 | Foreign keys | PostgreSQL: foreign keys restore, and a selective archive that misses a referenced table is rolled back. | `tests/restore-drill.sh` |
+| BK-08 | Views | Views match in every fixture. Materialized views are not covered. | Live fixtures |
+| BK-09 | Functions and triggers | Trigger functions and triggers match (PostgreSQL, SQLite, MySQL). A MySQL stored procedure is included. | Live fixtures |
+| BK-10 | Sequences and auto-increment | The PostgreSQL identity sequence state and SQLite `AUTOINCREMENT` match. | Live fixtures |
+| BK-11 | Roles and permissions | PostgreSQL row-level security and policies match. Roles are excluded: `pg_dump` does not export cluster roles. | Live fixtures |
+| BK-12 | Selective table backup | PostgreSQL `-mode selective` with `-table` or `-schema` restores only the selected objects. | `tests/restore-drill.sh` |
+| BK-13 | Dependency discovery | PostgreSQL types, referenced tables, views, and partitions in other schemas are included. | `tests/restore-drill.sh` |
+| BK-14 | Disk full | A file size limit below the export size makes `backup` and `remote-sqlite` fail with nothing uploaded and no temporary file left. A later run succeeds. | `go test ./tests -run TestBK14` |
+| BK-15 | Wrong credentials | PostgreSQL with an empty or wrong password file fails, uploads nothing, and does not print the password. Wrong storage credentials fail against MinIO. | `tests/restore-drill.sh`, `tests/live/minio.sh` |
+| BK-16 | Missing native tool | `check-config`, `backup`, `remote-<engine>`, and `serve` stop before any export when the engine tool is missing. The worker no longer starts without it. | `go test ./tests -run TestBK16` |
 
 ## Not yet tested
 

@@ -222,6 +222,9 @@ func runRemote(mode string) error {
 	if *name == "" || fs.NArg() != 0 {
 		return fmt.Errorf("use -name with a unique .age filename; run dbraft %s -h", mode)
 	}
+	if err := checkBackupTools(strings.TrimPrefix(mode, "remote-")); err != nil {
+		return err
+	}
 	src, err := databaseSourceWithDump(mode, *dumpOptions)
 	if err != nil {
 		return err
@@ -301,6 +304,10 @@ func serve() error {
 	source := config.Env("SOURCE")
 	if !validSource(source) {
 		return fmt.Errorf("DBRAFT_SOURCE must be postgres, supabase, mongo, sqlite, mysql, or mariadb")
+	}
+	// A worker that cannot back up must not start and report itself healthy.
+	if err := checkBackupTools(source); err != nil {
+		return err
 	}
 	schedule, err := workerSchedule()
 	if err != nil {
